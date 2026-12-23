@@ -6,7 +6,7 @@ import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { chromium } from "playwright";
 import { browserScope } from "./access.ts";
 import { BROWSER_SWITCHES, Browser, BrowserToolsKind } from "./contract.ts";
-import { BrowserEngine } from "./engine.ts";
+import { BrowserEngine, localBrowser } from "./engine.ts";
 import { Installer } from "./installer.ts";
 import { messages } from "./messages.ts";
 import { browserPlugin } from "./plugin.ts";
@@ -32,7 +32,7 @@ export default defineFacet((host) => {
 		const runtime = self.registry(ServerRuntime);
 		self.open(
 			async () => {
-				engine = new BrowserEngine(join(runtime.value.dataDir, browserPlugin.name), chromium);
+				engine = new BrowserEngine(localBrowser(join(runtime.value.dataDir, browserPlugin.name), chromium));
 				return engine;
 			},
 			async (opened) => {

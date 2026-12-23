@@ -5,7 +5,7 @@ import { diagnostics, pageAction } from "./browser-page.ts";
 import type { BrowserState, Command, Point, Reply, Scope, Viewport } from "./protocol.ts";
 
 // Before a pane connects, agent-only tabs still need a deterministic viewport.
-const viewport = { width: 1280, height: 800 };
+export const viewport = { width: 1280, height: 800 };
 const idleTimeout = 30 * 60 * 1000;
 // How long a pane's request waits for a frame before it answers without one: how late a pane without frames learns of
 // a pause, a new tab or Pi at work.
@@ -194,6 +194,13 @@ class Tab {
 	}
 }
 
+export type BrowserSession = {
+	context: BrowserContext;
+	close(): Promise<void>;
+};
+
+export type OpenBrowser = (project: string) => Promise<BrowserSession>;
+
 type Group = { tabs: Tab[]; active?: Tab; opening?: Promise<void>; agents: number };
 
 // A persistent Chromium profile can only be opened once. Conversations have
@@ -201,16 +208,16 @@ type Group = { tabs: Tab[]; active?: Tab; opening?: Promise<void>; agents: numbe
 // the pages side by side until someone pauses the agents.
 class Project {
 	private groups = new Map<string, Group>();
-	private context?: Promise<BrowserContext>;
+	private session?: Promise<BrowserSession>;
 	private blank?: Page;
 	private timer?: NodeJS.Timeout;
 	private closing?: Promise<void>;
 	private expired = false;
 	private access = new AbortController();
-	private launch: () => Promise<BrowserContext>;
+	private launch: () => Promise<BrowserSession>;
 	private idleMs: number;
 
-	constructor(launch: () => Promise<BrowserContext>, idleMs: number) {
+	constructor(launch: () => Promise<BrowserSession>, idleMs: number) {
 		this.launch = launch;
 		this.idleMs = idleMs;
 	}
@@ -228,10 +235,13 @@ class Project {
 		this.expired = true;
 		this.blank = undefined;
 		this.groups.clear();
-		const context = this.context;
-		this.context = undefined;
-		if (context) {
-			this.closing = context.then((value) => value.close());
+		const session = this.session;
+		this.session = undefined;
+		if (session) {
+			this.closing = session.then(
+				(value) => value.close(),
+				() => {},
+			);
 			try {
 				await this.closing;
 			} finally {
@@ -253,18 +263,19 @@ class Project {
 	}
 
 	private async create(group: Group) {
-		this.context ??= this.launch()
-			.then((context) => {
+		this.session ??= this.launch()
+			.then((session) => {
+				const { context } = session;
 				context.setDefaultTimeout(10_000);
 				context.setDefaultNavigationTimeout(30_000);
 				this.blank = context.pages()[0];
-				return context;
+				return session;
 			})
 			.catch((error) => {
-				this.context = undefined;
+				this.session = undefined;
 				throw error;
 			});
-		const context = await this.context;
+		const { context } = await this.session;
 		const blank = this.blank;
 		this.blank = undefined;
 		this.track(group, blank ?? (await context.newPage()));
@@ -389,30 +400,31 @@ class Project {
 	}
 }
 
+export function localBrowser(root: string, browser: typeof chromium): OpenBrowser {
+	return async (project) => {
+		const profile = join(root, createHash("sha256").update(project).digest("hex"));
+		const context = await browser.launchPersistentContext(profile, {
+			channel: "chromium",
+			chromiumSandbox: true,
+			viewport,
+			headless: true,
+		});
+		return { context, close: () => context.close() };
+	};
+}
+
 export class BrowserEngine {
 	private projects = new Map<string, Project>();
-	private root: string;
-	private chromium: typeof chromium;
+	private open: OpenBrowser;
 	private idleMs: number;
-	constructor(root: string, browser: typeof chromium, idleMs = idleTimeout) {
-		this.root = root;
-		this.chromium = browser;
+	constructor(open: OpenBrowser, idleMs = idleTimeout) {
+		this.open = open;
 		this.idleMs = idleMs;
 	}
 	async run(scope: Scope, command: Command): Promise<Reply> {
 		let project = this.projects.get(scope.project);
 		if (!project) {
-			const profile = join(this.root, createHash("sha256").update(scope.project).digest("hex"));
-			project = new Project(
-				() =>
-					this.chromium.launchPersistentContext(profile, {
-						channel: "chromium",
-						chromiumSandbox: true,
-						viewport,
-						headless: true,
-					}),
-				this.idleMs,
-			);
+			project = new Project(() => this.open(scope.project), this.idleMs);
 			this.projects.set(scope.project, project);
 		}
 		return project.run(scope, command);
