@@ -61,6 +61,7 @@ Task creation links the current browser. A task made in this Pi session can link
 Pi's browser tools open the pane without moving focus out of chat. You can also enter an HTTP(S) URL yourself. `localhost` means the machine running Pi Roam.
 
 - **Use it together.** You and Pi work on the same page at the same time: click, type and scroll whenever you like. To keep Pi out, for example while you type a password, click **Pause Pi**: its browser tools stop across the project until you click **Resume**, also when you close the pane.
+- **Type or paste a code.** Click the field in the Browser pane, even if the site already shows a caret. The outline shows when the page has keyboard focus. Press Escape to release it.
 - **Use it on a phone.** Tap to click, swipe to scroll, pinch to zoom. Hold, then drag to select text or move something. Zooming only magnifies your view.
 - **Give feedback.** Select **Annotate**, click an element or drag over a region, and save a comment. Edit or remove numbered comments before **Send to Pi**. Send drafts before closing the pane or switching conversations.
 - **Inspect the page.** Open **Developer tools** for console messages, errors, network summaries or element inspection. Refresh to see new entries. Network summaries include URLs, not response bodies.

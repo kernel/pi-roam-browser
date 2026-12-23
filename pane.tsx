@@ -353,6 +353,7 @@ export function BrowserPane({ run, send, remote, kernelSetup }: BrowserProps) {
 					{state.frame && state.active ? (
 						<Screen
 							key={state.active}
+							remote={remote}
 							hover={state.control !== "agent"}
 							frame={state.frame}
 							viewport={state.viewport}

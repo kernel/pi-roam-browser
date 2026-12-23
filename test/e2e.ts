@@ -332,7 +332,7 @@ it("a first-message Kernel request opens setup instead of launching a local brow
 	assert.deepEqual(server.pageErrors, []);
 });
 
-it("connects without local Chromium, refreshes and hands off 1Password access in chat", async (t) => {
+it("connects without local Chromium, forwards keyboard input and hands off 1Password access in chat", async (t) => {
 	const server = await testServer({ ...localServer, plugins: [await pluginRoot(t), TEST_MODEL_PROVIDER] }, context);
 	t.after(() => server.close(context));
 	const origin = `http://127.0.0.1:${server.port}`;
@@ -436,12 +436,32 @@ it("connects without local Chromium, refreshes and hands off 1Password access in
 	await page.getByRole("checkbox", { name: "Use as default for new sessions" }).check();
 	await page.getByRole("button", { name: "Save and open" }).click();
 	await page.getByRole("button", { name: "Close browser", exact: true }).waitFor();
+
+	const target = chrome.pages()[0];
+	await target.setContent('<input aria-label="Code" style="position:fixed;inset:0;width:100%;height:100%">');
+	await waitForFit(page);
+	const message = page.getByRole("textbox", { name: "Message", exact: true });
+	await message.focus();
+	await page.getByRole("application", { name: "Interactive browser" }).click();
+	await page.keyboard.type("13");
+	await page.keyboard.press("ArrowLeft");
+	await page.keyboard.insertText("2");
+	await target.waitForFunction(() => document.querySelector("input")?.value === "123");
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+	await page.evaluate(() => navigator.clipboard.writeText("654321"));
+	await page.keyboard.press("Meta+a");
+	await page.keyboard.press("Control+v");
+	await target.waitForFunction(() => document.querySelector("input")?.value === "654321");
+	assert.equal(await page.getByLabel("Browser keyboard").inputValue(), "");
+	assert.equal((await message.innerText()).trim(), "");
+	await page.keyboard.press("Escape");
+	assert.equal(await page.getByLabel("Browser keyboard").evaluate((el) => el.matches(":focus")), false);
+
 	await ask(page, "Request access", "Please review the 1Password request in chat.");
 
 	const card = page.getByRole("region", { name: "Conversation" }).getByRole("link", { name: /Review in 1Password/ });
 	await card.waitFor();
 	assert.equal(await card.count(), 1);
-	await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
 	await page.getByRole("button", { name: "Copy 1Password link" }).click();
 	assert.equal(await page.evaluate(() => navigator.clipboard.readText()), native);
 	assert.equal(await page.locator('a[href^="onepassword:"]').count(), 0);
