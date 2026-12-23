@@ -1,0 +1,122 @@
+import { randomUUID } from "node:crypto";
+import { invalid, type Writable } from "@earendil-works/pi-roam/v1";
+import type { Kernel } from "@onkernel/sdk";
+import { type Browser, chromium } from "playwright";
+import { type BrowserSession, Project, viewport } from "./engine.ts";
+import type { Scope } from "./protocol.ts";
+import type { Remote } from "./settings.ts";
+
+export function createOptions(config: Remote): Kernel.BrowserCreateParams {
+	return {
+		challenge_handling: { enabled: true },
+		proxy: config.proxy,
+		profile: config.profile ? { id: config.profile, save_changes: true } : undefined,
+		vaults: config.vaults.map((id) => ({ id })),
+		timeout_seconds: 1800,
+	};
+}
+
+type Active = {
+	project: string;
+	profile?: string;
+	pages: Project;
+	key: string;
+	browserId?: string;
+	closing?: Promise<void>;
+};
+
+/** A remote browser has one REPL, so its pages belong to one session's main conversation. */
+export class KernelBrowsers {
+	private sessions = new Map<string, Active>();
+	private live: Pick<Writable<Record<string, string>>, "value" | "set">;
+	constructor(live: KernelBrowsers["live"]) {
+		this.live = live;
+	}
+
+	get(session: string, scope: Scope) {
+		const active = this.sessions.get(session);
+		if (active?.project !== scope.project || active.closing) throw invalid("args", "Open the Kernel browser first.");
+		return active;
+	}
+
+	async open(session: string, scope: Scope, config: Remote, api: Kernel) {
+		const existing = this.sessions.get(session);
+		if (existing) return this.get(session, scope).pages.run(scope, { action: "tabs" });
+		if (config.profile && [...this.sessions.values()].some((value) => value.profile === config.profile))
+			throw invalid("args", "This profile is open in another session. Close that browser first.");
+		const active: Active = {
+			project: scope.project,
+			profile: config.profile,
+			key: randomUUID(),
+			pages: new Project(
+				() =>
+					attach(
+						api,
+						config,
+						(id) => {
+							active.browserId = id;
+							if (!active.closing) this.live.set({ ...this.live.value, [session]: active.key });
+						},
+						() => void this.stop(session).catch(() => {}),
+					),
+				undefined,
+				() => this.stop(session),
+			),
+		};
+		this.sessions.set(session, active);
+		try {
+			return await active.pages.run(scope, { action: "tabs" });
+		} catch (error) {
+			await this.stop(session);
+			throw error;
+		}
+	}
+	private forget(session: string, active: Active) {
+		if (this.sessions.get(session) !== active) return;
+		this.sessions.delete(session);
+		const next = { ...this.live.value };
+		delete next[session];
+		this.live.set(next);
+	}
+	async stop(session: string) {
+		const active = this.sessions.get(session);
+		if (!active) return;
+		active.closing ??= active.pages.close().finally(() => this.forget(session, active));
+		await active.closing;
+	}
+	async close(project?: string) {
+		await Promise.all(
+			[...this.sessions].filter(([, a]) => !project || a.project === project).map(([id]) => this.stop(id)),
+		);
+	}
+}
+
+async function attach(
+	api: Kernel,
+	config: Remote,
+	ready: (id: string) => void,
+	disconnected: () => void,
+): Promise<BrowserSession> {
+	const { session_id, cdp_ws_url } = await api.browsers.create(createOptions(config));
+	let browser: Browser | undefined;
+	const close = async () => {
+		browser?.off("disconnected", disconnected);
+		try {
+			await browser?.close();
+		} finally {
+			await api.browsers.deleteByID(session_id);
+		}
+	};
+	try {
+		browser = await chromium.connectOverCDP(cdp_ws_url, { timeout: 20_000 });
+		const context = browser.contexts()[0];
+		const page = context.pages()[0] ?? (await context.newPage());
+		await page.setViewportSize(viewport);
+		browser.once("disconnected", disconnected);
+		ready(session_id);
+		return { context, remote: true, close };
+	} catch (error) {
+		await close();
+		throw error;
+	}
+}

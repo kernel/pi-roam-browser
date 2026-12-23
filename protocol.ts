@@ -2,7 +2,11 @@ import { int, lit, num, obj, oneOf, opt, type Static, str, union } from "@earend
 
 export type Scope = { project: string; conversation: string; folder: string; agent: boolean };
 /** A caller's scope, and what it may do beyond using the pages. */
-export type Access = Scope & { /** Moves files between pages and the folder. */ files: boolean; install: boolean };
+export type Access = Scope & {
+	main: boolean /** Moves files between pages and the folder. */;
+	files: boolean;
+	install: boolean;
+};
 export type Point = { x: number; y: number };
 export type Viewport = { width: number; height: number };
 export type Region = Point & Viewport;

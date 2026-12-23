@@ -35,10 +35,15 @@ export const Browser = browserPlugin.remote("browser", {
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: {},
+	state: { mode: str() },
 	methods: {
+		start: method(obj({ conversation: ConversationKey })),
+		stop: method(obj({ conversation: ConversationKey, key: str() })),
 		configure: method(obj({ conversation: ConversationKey, command: Configure }), union([Settings, nul()])),
 		/** Answers the `Reply` as JSON, and its state's frame beside it: bytes cross a link as they are, never as base64. */
-		run: method(obj({ conversation: ConversationKey, command: Command }), obj({ reply: str(), frame: opt(bytes()) })),
+		run: method(
+			obj({ conversation: ConversationKey, command: Command, key: opt(str()) }),
+			obj({ reply: str(), frame: opt(bytes()) }),
+		),
 	},
 });

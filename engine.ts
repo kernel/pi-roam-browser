@@ -196,6 +196,7 @@ class Tab {
 
 export type BrowserSession = {
 	context: BrowserContext;
+	remote?: boolean;
 	close(): Promise<void>;
 };
 
@@ -206,7 +207,7 @@ type Group = { tabs: Tab[]; active?: Tab; opening?: Promise<void>; agents: numbe
 // A persistent Chromium profile can only be opened once. Conversations have
 // independent tab groups, but share authentication and the pause: people and agents use
 // the pages side by side until someone pauses the agents.
-class Project {
+export class Project {
 	private groups = new Map<string, Group>();
 	private session?: Promise<BrowserSession>;
 	private blank?: Page;
@@ -216,8 +217,10 @@ class Project {
 	private access = new AbortController();
 	private launch: () => Promise<BrowserSession>;
 	private idleMs: number;
+	private expire: () => Promise<void>;
 
-	constructor(launch: () => Promise<BrowserSession>, idleMs: number) {
+	constructor(launch: () => Promise<BrowserSession>, idleMs = idleTimeout, expire = () => this.close()) {
+		this.expire = expire;
 		this.launch = launch;
 		this.idleMs = idleMs;
 	}
@@ -225,7 +228,7 @@ class Project {
 	private touch() {
 		clearTimeout(this.timer);
 		this.timer = setTimeout(() => {
-			void this.close();
+			void this.expire().catch(() => {});
 		}, this.idleMs).unref();
 	}
 
@@ -233,6 +236,7 @@ class Project {
 		if (this.closing) return this.closing;
 		clearTimeout(this.timer);
 		this.expired = true;
+		for (const group of this.groups.values()) for (const tab of group.tabs) tab.stop();
 		this.blank = undefined;
 		this.groups.clear();
 		const session = this.session;
@@ -251,6 +255,7 @@ class Project {
 	}
 
 	private track(group: Group, page: Page) {
+		if (group.tabs.some((tab) => tab.page === page)) return;
 		const tab = new Tab(page, () => this.access.signal.aborted);
 		group.tabs.push(tab);
 		group.active = tab;
@@ -262,23 +267,31 @@ class Project {
 		});
 	}
 
-	private async create(group: Group) {
+	private async create(group: Group, additional = false) {
 		this.session ??= this.launch()
 			.then((session) => {
 				const { context } = session;
 				context.setDefaultTimeout(10_000);
 				context.setDefaultNavigationTimeout(30_000);
-				this.blank = context.pages()[0];
+				if (session.remote) {
+					for (const page of context.pages()) this.track(group, page);
+					context.on("page", (page) => this.track(group, page));
+				} else this.blank = context.pages()[0];
 				return session;
 			})
 			.catch((error) => {
 				this.session = undefined;
 				throw error;
 			});
-		const { context } = await this.session;
+		const { context, remote } = await this.session;
+
 		const blank = this.blank;
 		this.blank = undefined;
-		this.track(group, blank ?? (await context.newPage()));
+		if (!remote || !group.tabs.length || additional) {
+			const page = blank ?? (await context.newPage());
+			if (remote) await page.setViewportSize(viewport);
+			this.track(group, page);
+		}
 	}
 
 	private async state(group: Group): Promise<BrowserState> {
@@ -360,7 +373,7 @@ class Project {
 			}
 			await group.opening;
 			signal?.throwIfAborted();
-			if (!first && (action === "new" || (action === "navigate" && !group.active))) await this.create(group);
+			if (!first && (action === "new" || (action === "navigate" && !group.active))) await this.create(group, true);
 			signal?.throwIfAborted();
 			return await this.act(group, command, scope.folder, signal);
 		} finally {
@@ -381,7 +394,10 @@ class Project {
 			const tab = group.tabs.find((tab) => tab.id === command.tab);
 			if (!tab) throw new Error("Tab not found in this conversation");
 			if (command.action === "close") await tab.page.close();
-			else group.active = tab;
+			else {
+				if ((await this.session)?.remote) await tab.page.bringToFront();
+				group.active = tab;
+			}
 			return { result: await this.state(group) };
 		}
 		const tab = group.active;
@@ -428,6 +444,10 @@ export class BrowserEngine {
 			this.projects.set(scope.project, project);
 		}
 		return project.run(scope, command);
+	}
+	async release(project: string) {
+		await this.projects.get(project)?.close();
+		this.projects.delete(project);
 	}
 	async close() {
 		await Promise.all([...this.projects.values()].map((project) => project.close()));

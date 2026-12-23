@@ -67,6 +67,7 @@ export async function browserScope(
 	}
 	ctx.abortSignal?.throwIfAborted();
 	return {
+		main: conversation === main,
 		project: parent.kind.value === Project.name ? info.parent : session,
 		conversation: `${session}:${conversation}`,
 		folder: location.folder,

@@ -15,7 +15,7 @@ import type { Annotation, BrowserState, Command, Panel, Reply } from "./protocol
 import { bounds, Screen } from "./screen.tsx";
 import { type Run, useBrowser } from "./use-browser.ts";
 
-type BrowserProps = { run: Run; send: (annotations: Annotation[], message: string) => Promise<void> };
+type BrowserProps = { remote?: boolean; run: Run; send: (annotations: Annotation[], message: string) => Promise<void> };
 type Note = { id: number; tab: string; annotation: Annotation };
 type Tool = "annotate" | "files" | "elements" | Panel;
 type Action = (command: Command, done?: (reply: Reply) => void) => void;
@@ -216,7 +216,7 @@ function Pin({
 	);
 }
 
-export function BrowserPane({ run, send }: BrowserProps) {
+export function BrowserPane({ run, send, remote }: BrowserProps) {
 	const { pane, pendingSize, state, installation, installing, install, act, error, setError, connectionError } =
 		useBrowser(run);
 	const [tool, setTool] = useState<Tool>();
@@ -319,15 +319,17 @@ export function BrowserPane({ run, send }: BrowserProps) {
 						>
 							<CodeIcon />
 						</button>
-						<button
-							type="button"
-							title="File transfer"
-							aria-label="File transfer"
-							aria-pressed={tool === "files"}
-							onClick={() => open(tool === "files" ? undefined : "files")}
-						>
-							<UploadFileIcon size={17} />
-						</button>
+						{!remote && (
+							<button
+								type="button"
+								title="File transfer"
+								aria-label="File transfer"
+								aria-pressed={tool === "files"}
+								onClick={() => open(tool === "files" ? undefined : "files")}
+							>
+								<UploadFileIcon size={17} />
+							</button>
+						)}
 					</div>
 					{responsive && <Responsive key={size} state={state} act={act} />}
 					{tool === "files" && <Files act={act} />}

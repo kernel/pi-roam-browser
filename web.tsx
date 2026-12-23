@@ -77,6 +77,7 @@ function BrowserView({ session, conversation, route }: SidePartProps<Conversatio
 }
 
 const none = [] as const;
+const readBrowser = ["mode"] as const;
 function Connected({
 	session,
 	conversation,
@@ -86,9 +87,10 @@ function Connected({
 	conversation: ConversationKey;
 	pick: (key: ConversationKey) => void;
 }) {
-	const hold = useHeld(Browser, { session }, none);
+	const hold = useHeld(Browser, { session }, readBrowser);
 	const browser = hold.kind === "ready" ? hold.held : undefined;
 	const { overlap } = useAction(browser);
+	const launch = useAction(browser);
 	const [settings, setSettings] = useState<Settings>();
 	const [editing, setEditing] = useState(false);
 	async function configure(command: Configure) {
@@ -126,8 +128,10 @@ function Connected({
 		);
 	}
 	const remote = browser.plain;
+	const { mode } = browser.data;
+	const local = mode === "local";
 	async function run(command: Command): Promise<Reply> {
-		const result = await overlap((ctx) => remote.run({ conversation, command }, ctx));
+		const result = await overlap((ctx) => remote.run({ conversation, command, key: local ? undefined : mode }, ctx));
 		if (result.kind === "failed") throw new Error(result.error);
 		const reply: Reply = JSON.parse(result.value.reply);
 		if (reply.state) reply.state.frame = result.value.frame as Uint8Array<ArrayBuffer> | undefined;
@@ -150,6 +154,15 @@ function Connected({
 			{Attacher && <Attacher where={where} report={setUpload} />}
 			<div className={styles.browserTop}>
 				<ConversationPicker session={session} value={conversation} onPick={pick} />
+				{!local && mode !== "kernel" && (
+					<button
+						type="button"
+						disabled={launch.pending}
+						onClick={() => void launch.run((ctx) => remote.stop({ conversation, key: mode }, ctx))}
+					>
+						Close browser
+					</button>
+				)}
 				{settings && (
 					<button
 						type="button"
@@ -163,8 +176,22 @@ function Connected({
 			</div>
 			{editing && settings ? (
 				<BrowserSettings initial={settings} configure={configure} close={() => setEditing(false)} />
+			) : mode === "kernel" ? (
+				<div className={styles.pane}>
+					<div className={styles.empty}>
+						<button
+							type="button"
+							disabled={launch.pending}
+							className={styles.primary}
+							onClick={() => void launch.run((ctx) => remote.start({ conversation }, ctx))}
+						>
+							{launch.pending ? "Opening…" : "Open Kernel browser"}
+						</button>
+						<ErrorLine text={launch.error} />
+					</div>
+				</div>
 			) : (
-				<BrowserPane run={run} send={send} />
+				<BrowserPane key={mode} run={run} send={send} remote={!local} />
 			)}
 		</>
 	);
