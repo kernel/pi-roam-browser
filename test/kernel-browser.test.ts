@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { Kernel } from "@onkernel/sdk";
 import { chromium } from "playwright";
 import { KernelBrowsers, type LiveBrowsers } from "../kernel-browser.ts";
@@ -22,7 +22,7 @@ function sessions() {
 		},
 	});
 }
-function api(url: string, requests: string[]) {
+function api(url: string, requests: string[], id = "session") {
 	return new Kernel({
 		baseURL: "https://api.example.org",
 		credentials: async () => ({ token: "test", expiresAt: null }),
@@ -37,12 +37,12 @@ function api(url: string, requests: string[]) {
 				challenge_handling: { enabled: true },
 				timeout_seconds: 1800,
 			});
-			return Response.json({ session_id: "session", cdp_ws_url: url });
+			return Response.json({ session_id: id, cdp_ws_url: url });
 		},
 	});
 }
 
-test("failed CDP attachment releases the browser and profile lease", async () => {
+test("failed CDP attachment releases the browser", async () => {
 	const calls: string[] = [];
 	const client = api("ws://127.0.0.1:1", calls);
 	const pool = sessions();
@@ -55,7 +55,7 @@ test("failed CDP attachment releases the browser and profile lease", async () =>
 	]);
 });
 
-test("one CDP connection shares tabs with the pane, protects the profile and closes once", async (t) => {
+async function endpoint(t: TestContext) {
 	const root = await mkdtemp(join(tmpdir(), "roam-cdp-"));
 	t.after(() => rm(root, { recursive: true, force: true }));
 	const context = await chromium.launchPersistentContext(root, {
@@ -65,22 +65,30 @@ test("one CDP connection shares tabs with the pane, protects the profile and clo
 	});
 	t.after(() => context.close());
 	const [port, path] = (await readFile(join(root, "DevToolsActivePort"), "utf8")).split(/\r?\n/);
+	return { context, url: `ws://127.0.0.1:${port}${path}` };
+}
+
+test("chats can use the same saved profile concurrently and close independently", async (t) => {
+	const [first, second] = await Promise.all([endpoint(t), endpoint(t)]);
 	const calls: string[] = [];
-	const client = api(`ws://127.0.0.1:${port}${path}`, calls);
+	const client = api(first.url, calls, "first");
+	const other = api(second.url, calls, "second");
 	const pool = sessions();
 	t.after(() => pool.close());
-	await Promise.all([pool.open("s", scope, remote, client), pool.open("s", scope, remote, client)]);
-	await assert.rejects(pool.open("other", scope, remote, client), /Another chat.*Archive.*Close browser/);
+	await Promise.all([
+		pool.open("s", scope, remote, client),
+		pool.open("s", scope, remote, client),
+		pool.open("other", scope, remote, other),
+	]);
 	const active = pool.get("s", scope);
-	const first = await active.pages.run(scope, { action: "state" });
-	assert.equal(first.state?.tabs.length, 1);
-	const page = await context.newPage();
+	const page = await first.context.newPage();
 	await page.setContent('<input id="test">');
 	await active.pages.run(scope, { action: "fill", selector: "#test", text: "from pane" });
 	assert.equal(await page.locator("#test").inputValue(), "from pane");
-	await Promise.all([pool.stop("s"), pool.close()]);
-	assert.deepEqual(calls, ["POST /browsers", "DELETE /browsers/session"]);
-	await pool.open("other", scope, remote, client);
+	await Promise.all([pool.stop("s"), pool.stop("s")]);
+	assert.deepEqual(calls, ["POST /browsers", "POST /browsers", "DELETE /browsers/first"]);
+	const remaining = await pool.get("other", scope).pages.run(scope, { action: "state" });
+	assert.equal(remaining.state?.tabs.length, 1);
 	await pool.shutdown();
-	assert.deepEqual(calls.slice(2), ["POST /browsers", "DELETE /browsers/session"]);
+	assert.deepEqual(calls.slice(3), ["DELETE /browsers/second"]);
 });

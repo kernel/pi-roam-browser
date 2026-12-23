@@ -23,7 +23,6 @@ type LiveState = Pick<Writable<LiveBrowsers>, "value" | "set">;
 
 type Active = {
 	project: string;
-	profile?: string;
 	owner?: PersonId;
 	pages: Project;
 	key: string;
@@ -65,14 +64,8 @@ export class KernelBrowsers {
 		if (previous && (previous.project !== scope.project || previous.owner !== owner)) await this.stop(session);
 		const existing = this.sessions.get(session);
 		if (existing) return this.get(session, scope).pages.run(scope, { action: "tabs" });
-		if (config.profile && [...this.sessions.values()].some((value) => value.profile === config.profile))
-			throw invalid(
-				"args",
-				"Another chat is using this saved profile. In that chat (check Archive), choose Browser → Close browser, then retry. Closing the tab does not release the profile. The browser closes after 30 minutes idle.",
-			);
 		const active: Active = {
 			project: scope.project,
-			profile: config.profile,
 			owner,
 			key: randomUUID(),
 			approvals: new VaultApprovals(),
