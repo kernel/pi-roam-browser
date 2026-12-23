@@ -1,5 +1,6 @@
 import { checkValue, invalid } from "@earendil-works/pi-roam/v1";
 import type { Kernel } from "@onkernel/sdk";
+import { approvalPrefix } from "./contract.ts";
 import { type KernelCall, type KernelTool, specs } from "./kernel-tools.ts";
 
 export function checkedCall(name: KernelTool, args: unknown): KernelCall {
@@ -86,20 +87,28 @@ export async function execute(api: Kernel, target: Target, call: KernelCall, sig
 	}
 }
 
-// Hosted handoffs belong in the owner's pane, not in the agent's code-mode result or transcript.
+// Neither the native URL nor the equivalent access_request_reference belongs in a tool result.
 export function vaultReply(value: unknown, offer: (label: string, url: string) => void) {
-	return JSON.stringify(value ?? null, (key, field) => {
+	let reference: string | undefined;
+	const reply = JSON.stringify(value ?? null, (key, field) => {
 		if ((key === "approval_url" || key === "action_url") && typeof field === "string") {
 			if (field.startsWith("https://")) offer("approval", field);
 			return undefined;
 		}
 		if (field && typeof field === "object" && (key === "action" || field.type === "link_balance_setup")) {
+			if (field.name === "1password_access_approval") {
+				if (typeof field.url === "string" && field.url.startsWith(approvalPrefix)) {
+					const ref = field.url.slice(approvalPrefix.length);
+					if (/^[a-zA-Z0-9_-]+$/.test(ref) && ref.length <= 65536) reference = ref;
+				}
+				return { name: field.name, instructions: field.instructions };
+			}
 			const { url, connect_url, ...rest } = field;
 			for (const link of [url, connect_url])
-				if (typeof link === "string" && /^(https|onepassword):\/\//.test(link))
-					offer(field.name ?? field.type, link);
+				if (typeof link === "string" && link.startsWith("https://")) offer(field.name ?? field.type, link);
 			return rest;
 		}
 		return field;
 	});
+	return { reply, reference };
 }

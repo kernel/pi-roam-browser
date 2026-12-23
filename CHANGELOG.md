@@ -16,6 +16,8 @@
 
 ### Fixed
 
+- 1Password access requests now appear in chat for the owner. Open the request through your default browser or copy the native link when the desktop app blocks it.
+
 - On a touch screen a swipe scrolls the page and a pinch zooms, instead of both selecting text. A tap clicks; holding, then dragging presses the mouse button.
 
 ## [0.1.0]

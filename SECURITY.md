@@ -10,7 +10,7 @@ Do not attach real credentials, profiles, sign-in links, session transcripts or 
 
 The Pi owner controls the OAuth connection and project settings. The browser session is shared with people who can message the agent. Kernel tools are for the main agent only. Only attach vaults and profiles whose use by these participants you authorize. A browser REPL can inspect filled fields and run arbitrary code in the remote environment. Vault operations include payments and deletion. A tool switch limits calls through the plugin, not what can happen in a signed-in website.
 
-Pi Secrets stores the OAuth credential. The owner opens hosted approval links in the Browser pane. Use a dedicated test project for integration tests. Do not send private browser URLs, authorization redirects, collection links or reports containing personal data to an agent.
+Pi Secrets stores the OAuth credential. The owner opens hosted approval links in the Browser pane. For 1Password, chat stores only a random request ID. The owner’s client fetches the pending link from the running session and passes its reference to the handoff page in the URL fragment, not the HTTP request. Do not share the copied link. Use a dedicated test project for integration tests. Do not send private browser URLs, authorization redirects, collection links or reports containing personal data to an agent.
 
 ## What the local plugin protects
 

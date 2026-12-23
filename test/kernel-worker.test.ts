@@ -21,6 +21,7 @@ import {
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { chromium } from "playwright";
 import { Browser, BrowserToolsKind } from "../contract.ts";
+import { vaultReply } from "../kernel-api.ts";
 import { localServer, pluginRoot } from "./plugin-root.ts";
 
 test("sign-in changes the main agent toolset live and pins calls to its browser", async (t) => {
@@ -67,6 +68,14 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 			return Response.json({ session_id: "test", cdp_ws_url: `ws://127.0.0.1:${port}${path}` });
 		if (url.pathname === "/browsers/test/repl")
 			return Response.json({ success: true, content: [{ type: "text", text: "hello" }] });
+		if (url.pathname === "/vaults/shop/items/login")
+			return Response.json({
+				action: {
+					name: "1password_access_approval",
+					url: "onepassword://grant-brokered-access?access_request_reference=private",
+					access_request_reference: "private",
+				},
+			});
 		if (url.pathname === "/vaults/shop/items/wallet") {
 			assert.deepEqual(JSON.parse(String(init.body)), { type: "wallet", spec: { provider: "link" } });
 			return Response.json({ action: { name: "link_oauth", url: "https://example.org/private" } });
@@ -154,6 +163,22 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 			const key = browser.mode.value;
 			const settings = await browser.configure({ conversation, command: { action: "read" } }, ctx);
 			assert.deepEqual(settings?.links, [{ label: "link_oauth", url: "https://example.org/private" }]);
+			const approval = await server.host.root(
+				async (worker) => {
+					const tools = await worker.get(Browser, { session: h.session });
+					const { reply, approval } = await tools.invoke(
+						{ conversation, key, name: "get_vault_item", args: { vault_id: "shop", key: "login" } },
+						worker,
+					);
+					assert(approval);
+					assert.doesNotMatch(reply, /private/);
+					assert.equal(await tools.approval({ conversation, id: approval }, worker), null);
+					return approval;
+				},
+				context,
+				{ principal: { kind: "worker", session: h.session } },
+			);
+			assert.equal(await browser.approval({ conversation, id: approval }, ctx), "private");
 			await browser.run({ conversation, key, command: { action: "pause" } }, ctx);
 			await server.host.root(
 				async (worker) => {
@@ -196,6 +221,23 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 		"POST /reports",
 		"PUT /vaults/shop/items/wallet",
 		"POST /vaults/shop/items/card/operations",
+		"GET /vaults/shop/items/login",
 		"DELETE /browsers/test",
 	]);
+});
+
+test("1Password approvals stay out of the browser pane and agent output, including on list and poll", () => {
+	const reference = "test_approval-123";
+	const action = {
+		name: "1password_access_approval",
+		url: `onepassword://grant-brokered-access?access_request_reference=${reference}`,
+		access_request_reference: reference,
+		instructions: "Poll for the decision.",
+	};
+	for (const value of [{ action }, [{ action }]]) {
+		const result = vaultReply(value, () => assert.fail("unexpected pane link"));
+		assert.equal(result.reference, reference);
+		assert.doesNotMatch(result.reply, /test_approval|onepassword:|access_request_reference/);
+		assert.match(result.reply, /Poll for the decision/);
+	}
 });

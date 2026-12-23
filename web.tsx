@@ -16,13 +16,15 @@ import { ConversationPicker } from "@earendil-works/pi-roam/v1/web/sessions";
 import {
 	type AttachReport,
 	ComposerParts,
+	entryRenderer,
 	SessionParts,
 	type SidePartProps,
 	sidePart,
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { ApprovalCard } from "./approval.tsx";
 import { BrowserSettings, KernelSetup } from "./browser-settings.tsx";
-import { BROWSER_SWITCHES, Browser, BrowserToolsKind, KernelToolsKind } from "./contract.ts";
+import { Approval, BROWSER_SWITCHES, Browser, BrowserToolsKind, KernelToolsKind } from "./contract.ts";
 import { feedback } from "./feedback.ts";
 import { KERNEL_SWITCHES } from "./kernel-tools.ts";
 import { messages } from "./messages.ts";
@@ -39,6 +41,7 @@ const labels = Object.fromEntries(
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
+	entryRenderer(self, Approval, ApprovalCard);
 	self.contribute(SessionParts, [
 		sidePart({
 			token,

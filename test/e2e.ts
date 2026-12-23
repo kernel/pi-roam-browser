@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { join } from "node:path";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context, SIGN_IN_STORAGE } from "@earendil-works/pi-roam/v1";
 import { CodingApp, Project } from "@earendil-works/pi-roam/v1/coding";
@@ -18,10 +20,11 @@ import {
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
 import { chromium, type Page } from "playwright";
+import { approvalPath } from "../contract.ts";
 import { localServer, pluginRoot } from "./plugin-root.ts";
 
 // Only the model is scripted. Its calls go through code mode, the session worker and the plugin's server facet.
-async function session(server: TestServer, url: string) {
+async function session(server: TestServer, url: string, script?: string[]) {
 	const user = await owner(server, context);
 	const by = { kind: "person", person: user.person } as const;
 	const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
@@ -33,7 +36,7 @@ async function session(server: TestServer, url: string) {
 		{
 			workspace: pi,
 			by: user,
-			script: [
+			script: script ?? [
 				callAnswer("codemode", {
 					code: `return await tools.rolandkakonyi__browser__tools__navigate({url:${JSON.stringify(url)}})`,
 				}),
@@ -307,11 +310,33 @@ document.addEventListener("selectionchange", report);
 	}
 });
 
-it("connects without local Chromium and refreshes before listing resources", async (t) => {
+it("connects without local Chromium, refreshes and hands off 1Password access in chat", async (t) => {
 	const server = await testServer({ ...localServer, plugins: [await pluginRoot(t), TEST_MODEL_PROVIDER] }, context);
 	t.after(() => server.close(context));
 	const origin = `http://127.0.0.1:${server.port}`;
-	const { token, path } = await session(server, "about:blank");
+	const request = (type: string) =>
+		callAnswer("codemode", {
+			code: `return await tools.rolandkakonyi__browser__kernel__invoke_vault_operation({vault_id:"test-id",key:"login",operation:{type:"${type}"}})`,
+		});
+	const { token, path } = await session(server, "about:blank", [
+		request("1pw_create_access_request"),
+		request("1pw_access_request_status"),
+		"Please review the 1Password request in chat.",
+		request("1pw_access_request_status"),
+		"Request complete.",
+	]);
+	const profile = join(server.home, "cdp");
+	const chrome = await chromium.launchPersistentContext(profile, {
+		channel: "chromium",
+		args: ["--remote-debugging-port=0"],
+		chromiumSandbox: true,
+	});
+	t.after(() => chrome.close());
+	const [port, endpoint] = (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split(/\r?\n/);
+	const reference = "test_only-123";
+	const native = `onepassword://grant-brokered-access?access_request_reference=${reference}`;
+	let approved = false;
+
 	await using browser = await chromium.launch({ channel: "chromium" });
 	const page = await browser.newPage({
 		viewport: { width: 1500, height: 900 },
@@ -336,6 +361,23 @@ it("connects without local Chromium and refreshes before listing resources", asy
 		}
 		if (url.hostname === "api.onkernel.com") {
 			assert.equal(new Headers(init.headers).get("authorization"), "Bearer test-2");
+			if (init.method === "DELETE") return new Response(null, { status: 204 });
+			if (url.pathname === "/browsers")
+				return Response.json({ session_id: "test", cdp_ws_url: `ws://127.0.0.1:${port}${endpoint}` });
+			if (url.pathname === "/vaults/test-id/items/login/operations")
+				return Response.json(
+					approved
+						? { type: "credential", state: { status: "ready" } }
+						: {
+								type: "credential",
+								action: {
+									name: "1password_access_approval",
+									url: native,
+									access_request_reference: reference,
+									instructions: "Request approval.",
+								},
+							},
+				);
 			return Response.json([{ id: "test-id", name: `Test ${url.pathname.slice(1)}` }]);
 		}
 		return original(input, init);
@@ -366,6 +408,29 @@ it("connects without local Chromium and refreshes before listing resources", asy
 	await page.getByRole("checkbox", { name: "Test vaults" }).check();
 	await page.getByLabel("Profile", { exact: true }).selectOption("test-id");
 	await page.getByRole("button", { name: "Save changes" }).click();
+	await page.getByRole("button", { name: "Open Kernel browser" }).click();
+	await page.getByRole("button", { name: "Close browser", exact: true }).waitFor();
+	await ask(page, "Request access", "Please review the 1Password request in chat.");
+
+	const card = page.getByRole("region", { name: "Conversation" }).getByRole("link", { name: /Review in 1Password/ });
+	await card.waitFor();
+	assert.equal(await card.count(), 1);
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+	await page.getByRole("button", { name: "Copy 1Password link" }).click();
+	assert.equal(await page.evaluate(() => navigator.clipboard.readText()), native);
+	assert.equal(await page.locator('a[href^="onepassword:"]').count(), 0);
+	const [handoff] = await Promise.all([page.context().waitForEvent("page"), card.click()]);
+	const link = handoff.getByRole("link", { name: "Open 1Password" });
+	await link.waitFor();
+	assert.equal(await link.getAttribute("href"), native);
+	assert(!handoff.url().includes(reference));
+	await handoff.goto(`${origin}${approvalPath}?invalid#bad%26return_url=foo`);
+	assert.equal(await link.count(), 0);
+	await handoff.close();
+	approved = true;
+	await ask(page, "Approved", "Request complete.");
+	await card.waitFor({ state: "hidden" });
+	await page.getByRole("button", { name: "Close browser", exact: true }).click();
 	await page.getByRole("button", { name: "Open Kernel browser" }).waitFor();
 	assert.deepEqual(grants, ["authorization_code", "refresh_token"]);
 	assert.deepEqual(server.errors, []);

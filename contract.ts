@@ -45,6 +45,10 @@ export const BROWSER_SWITCHES = [
 export const BrowserToolsKind = browserPlugin.thing("tools", toolSwitches(BROWSER_SWITCHES, "Browser tools"));
 
 export const KernelToolsKind = browserPlugin.thing("kernel", toolSwitches(KERNEL_SWITCHES, "Kernel browser tools"));
+export const approvalPath = browserPlugin.route("onepassword");
+export const approvalPrefix = "onepassword://grant-brokered-access?access_request_reference=";
+export type ApprovalData = { id: string };
+export const Approval = browserPlugin.entry<ApprovalData>("onepassword-approval");
 export const Browser = browserPlugin.remote("browser", {
 	version: 1,
 	params: { session: SessionId },
@@ -54,8 +58,9 @@ export const Browser = browserPlugin.remote("browser", {
 	methods: {
 		invoke: method(
 			obj({ conversation: ConversationKey, key: str(), name: oneOf(...KERNEL_SWITCHES), args: unknown() }),
-			str(),
+			obj({ reply: str(), approval: opt(str()) }),
 		),
+		approval: method(obj({ conversation: ConversationKey, id: str() }), union([str(), nul()])),
 		start: method(obj({ conversation: ConversationKey })),
 		stop: method(obj({ conversation: ConversationKey, key: str() })),
 		configure: method(obj({ conversation: ConversationKey, command: Configure }), union([Settings, nul()])),

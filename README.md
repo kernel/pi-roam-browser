@@ -29,9 +29,11 @@ Open a session with a working folder on **This device**. Click **+** next to **C
 
 Kernel runs a headful browser with automatic challenge handling. `localhost` is inside that browser's environment, not the Pi server. The pane streams the same page the agent operates. Local file transfer is unavailable. Use **Close browser** to release the session and save its profile; the pane alone does not keep it alive after 30 minutes of inactivity. A second session on this Pi cannot write the same profile at the same time. **Disconnect** closes all Kernel browsers on this Pi and forgets the OAuth credential. It does not switch projects back to local browsing.
 
-**Share only with trusted participants.** Anyone with access to this Pi Roam session may access the browser's signed-in sites and use credentials from the selected vaults and profile. Selected vaults allow item changes, deletion, wallet and payment operations, subject to the permissions you grant. Use a dedicated vault. The owner opens collection and approval links in the pane, not in agent chat. Pausing prevents new agent calls and withholds pending results, but does not stop code already running in the browser.
+**Share only with trusted participants.** Anyone with access to this Pi Roam session may access the browser's signed-in sites and use credentials from the selected vaults and profile. Selected vaults allow item changes, deletion, wallet and payment operations, subject to the permissions you grant. Use a dedicated vault. The owner opens hosted collection and payment links in the pane. Pausing prevents new agent calls and withholds pending results, but does not stop code already running in the browser.
 
 Pi refreshes access automatically. If the connection drops after Kernel receives a refresh but before Pi receives the new credential, disconnect and reconnect in Browser settings. Reusing the previous credential would revoke the sign-in. Disconnecting clears the resource selections for all projects on this Pi.
+
+For 1Password access requests, choose **Review in 1Password** in chat, then **Open 1Password** in your usual browser. The app asks you to approve or deny the request. If your browser does not prompt, use the copy button beside the chat link and paste the link into the address bar on a device with 1Password installed.
 
 ### Kernel agent tools
 

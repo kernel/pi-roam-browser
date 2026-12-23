@@ -14,6 +14,7 @@ import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import {
 	callerOfPrincipal,
 	givesTo,
+	Http,
 	OneThing,
 	ServerRuntime,
 	Things,
@@ -26,7 +27,8 @@ import { APIError } from "@onkernel/sdk";
 import { chromium } from "playwright";
 import { browserScope } from "./access.ts";
 import { account, Preferences } from "./account.ts";
-import { BROWSER_SWITCHES, Browser, BrowserToolsKind, KernelToolsKind } from "./contract.ts";
+import { approvalPage } from "./approval-page.ts";
+import { approvalPath, BROWSER_SWITCHES, Browser, BrowserToolsKind, KernelToolsKind } from "./contract.ts";
 import { BrowserEngine, localBrowser } from "./engine.ts";
 import { Installer } from "./installer.ts";
 import { checkedCall, execute, vaultReply } from "./kernel-api.ts";
@@ -79,6 +81,9 @@ export default defineFacet((host) => {
 			self.get(Secrets, {}),
 			self.get(OneThing, { kind: BrowserToolsKind.name }),
 		);
+		self.contribute(Http, {
+			routes: { [`GET ${approvalPath}`]: { public: true, page: true, handler: approvalPage } },
+		});
 		self.contribute(CredentialFlows, [kernelFlow(kernel.registration)]);
 		self.open(
 			async () => {
@@ -103,6 +108,13 @@ export default defineFacet((host) => {
 					return active[`${project}:${session}`] ?? "kernel";
 				}),
 				notice: self.derive([notices], ([values]) => values[session] ?? ""),
+				approval: async ({ conversation, id }, ctx) => {
+					const scope = await browserScope(things, session, conversation, ctx);
+					if (!scope.install || !scope.main) return null;
+					const { approvals } = browsers.get(session, scope);
+					for (const grant of approvals.values()) if (grant.id === id) return grant.reference;
+					return null;
+				},
 				invoke: async ({ conversation, key, name, args }, ctx) => {
 					const scope = await browserScope(things, session, conversation, ctx);
 					const config = kernel.config(scope.project);
@@ -123,14 +135,22 @@ export default defineFacet((host) => {
 							},
 						});
 						if (active.closing) throw invalid("args", "Browser closed.");
-						if (!name.includes("vault")) return JSON.stringify(result ?? null);
+						if (!name.includes("vault")) return { reply: JSON.stringify(result ?? null) };
 						const links: { label: string; url: string }[] = [];
-						const reply = vaultReply(result, (label, url) => links.push({ label, url }));
-						if (links.length) {
-							active.links = links;
-							notices.set({ ...notices.value, [session]: crypto.randomUUID() });
+						const { reply, reference } = vaultReply(result, (label, url) => links.push({ label, url }));
+						let approval: string | undefined;
+						let changed = false;
+						if ("vault_id" in call.args && "key" in call.args && name !== "vault_item_events") {
+							const item = JSON.stringify([call.args.vault_id, call.args.key]);
+							if (reference && active.approvals.get(item)?.reference !== reference) {
+								approval = crypto.randomUUID();
+								active.approvals.set(item, { id: approval, reference });
+								changed = true;
+							} else if (!reference) changed = active.approvals.delete(item);
 						}
-						return reply;
+						if (links.length) active.links = links;
+						if (links.length || changed) notices.set({ ...notices.value, [session]: crypto.randomUUID() });
+						return { reply, approval };
 					} catch (error) {
 						kernelError(error);
 					}

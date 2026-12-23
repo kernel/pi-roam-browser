@@ -22,6 +22,7 @@ type Active = {
 	pages: Project;
 	key: string;
 	browserId?: string;
+	approvals: Map<string, { id: string; reference: string }>;
 	links: { label: string; url: string }[];
 	closing?: Promise<void>;
 };
@@ -66,6 +67,7 @@ export class KernelBrowsers {
 			profile: config.profile,
 			key: randomUUID(),
 			links: [],
+			approvals: new Map(),
 			pages: new Project(
 				() =>
 					attach(
