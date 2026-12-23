@@ -3,8 +3,10 @@ import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { type PageStandIns, pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
 import { fireEvent, waitFor } from "@testing-library/dom";
+import { BrowserSettings } from "../browser-settings.tsx";
 import { BrowserPane } from "../pane.tsx";
 import type { Annotation, BrowserState, Command, Reply } from "../protocol.ts";
+import type { Config, Settings } from "../settings.ts";
 
 let page: PageStandIns;
 beforeEach(async () => {
@@ -329,4 +331,30 @@ it("offers a one-click install then opens the first tab", async () => {
 	await page.screen.findByText("Chromium required");
 	await click("Install Chromium");
 	await page.screen.findByAltText("Browser page");
+});
+
+it("creates and selects a profile and vault inline without losing the chosen proxy", async () => {
+	const initial: Settings = { config: { kind: "local" }, account: "demo" };
+	let saved: Config | undefined;
+	page.render(
+		<BrowserSettings
+			initial={initial}
+			close={() => {}}
+			configure={async (command) => {
+				if (command.action === "save") saved = command.config;
+				if (command.action === "create")
+					return { ...initial, created: { id: `${command.resource}-id`, name: command.name } };
+				return { ...initial, profiles: [], vaults: [], proxies: [{ id: "p", name: "Private" }] };
+			}}
+		/>,
+	);
+	await click("Kernel");
+	await page.user.selectOptions(await page.screen.findByLabelText("Proxy"), "p");
+	for (const name of ["profile", "vault"]) {
+		await click(`+ New ${name}`);
+		await page.user.type(await page.screen.findByLabelText(`New ${name} name`), "Demo");
+		await click("Create");
+	}
+	await click("Save changes");
+	assert.deepEqual(saved, { kind: "kernel", proxy: { id: "p" }, profile: "profile-id", vaults: ["vault-id"] });
 });

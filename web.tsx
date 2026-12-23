@@ -6,6 +6,7 @@ import {
 	ErrorLine,
 	PublicIcon,
 	plugin,
+	SettingsIcon,
 	useAction,
 	useHeld,
 	useRegistry,
@@ -19,13 +20,16 @@ import {
 	type SidePartProps,
 	sidePart,
 } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { BrowserSettings } from "./browser-settings.tsx";
 import { BROWSER_SWITCHES, Browser, BrowserToolsKind } from "./contract.ts";
 import { feedback } from "./feedback.ts";
 import { messages } from "./messages.ts";
+import styles from "./pane.module.css";
 import { BrowserPane } from "./pane.tsx";
 import { browserPlugin } from "./plugin.ts";
 import type { Annotation, Command, Reply } from "./protocol.ts";
+import type { Configure, Settings } from "./settings.ts";
 
 const token = plugin(browserPlugin.name).sidePart<ConversationKey | undefined>("pane");
 const labels = Object.fromEntries(
@@ -67,17 +71,38 @@ function BrowserView({ session, conversation, route }: SidePartProps<Conversatio
 	const active = route.value ?? conversation;
 	return (
 		<div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0, flex: 1, minWidth: 0 }}>
-			<ConversationPicker session={session} value={active} onPick={route.go} />
-			<Connected key={`${session}:${active}`} session={session} conversation={active} />
+			<Connected key={`${session}:${active}`} session={session} conversation={active} pick={route.go} />
 		</div>
 	);
 }
 
 const none = [] as const;
-function Connected({ session, conversation }: { session: SessionId; conversation: ConversationKey }) {
+function Connected({
+	session,
+	conversation,
+	pick,
+}: {
+	session: SessionId;
+	conversation: ConversationKey;
+	pick: (key: ConversationKey) => void;
+}) {
 	const hold = useHeld(Browser, { session }, none);
 	const browser = hold.kind === "ready" ? hold.held : undefined;
 	const { overlap } = useAction(browser);
+	const [settings, setSettings] = useState<Settings>();
+	const [editing, setEditing] = useState(false);
+	async function configure(command: Configure) {
+		const result = await overlap((ctx) => browser!.plain.configure({ conversation, command }, ctx));
+		if (result.kind === "failed") throw new Error(result.error);
+		if (!result.value) throw new Error("Only the owner can configure the browser.");
+		setSettings(result.value);
+		return result.value;
+	}
+	const ready = !!browser;
+	const read = useEffectEvent(() => configure({ action: "read" }));
+	useEffect(() => {
+		if (ready) void read().catch(() => setSettings(undefined));
+	}, [ready]);
 	const feed = useHeld(AgentConversation, { session, conversation }, none);
 	const sender = feed.kind === "ready" ? feed.held : undefined;
 	const submit = useAction(sender);
@@ -123,7 +148,24 @@ function Connected({ session, conversation }: { session: SessionId; conversation
 	return (
 		<>
 			{Attacher && <Attacher where={where} report={setUpload} />}
-			<BrowserPane run={run} send={send} />
+			<div className={styles.browserTop}>
+				<ConversationPicker session={session} value={conversation} onPick={pick} />
+				{settings && (
+					<button
+						type="button"
+						title="Browser settings"
+						aria-label="Browser settings"
+						onClick={() => setEditing(!editing)}
+					>
+						<SettingsIcon size={16} />
+					</button>
+				)}
+			</div>
+			{editing && settings ? (
+				<BrowserSettings initial={settings} configure={configure} close={() => setEditing(false)} />
+			) : (
+				<BrowserPane run={run} send={send} />
+			)}
 		</>
 	);
 }

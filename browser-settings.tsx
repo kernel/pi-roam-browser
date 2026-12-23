@@ -1,0 +1,207 @@
+import { flowOf } from "@earendil-works/pi-roam/v1/auth";
+import { SignInForm } from "@earendil-works/pi-roam/v1/web/auth";
+import { useEffect, useEffectEvent, useState } from "react";
+import { BrowserToolsKind } from "./contract.ts";
+import styles from "./pane.module.css";
+import type { Configure, Remote, Settings } from "./settings.ts";
+
+type Props = { initial: Settings; configure: (command: Configure) => Promise<Settings>; close: () => void };
+
+export function BrowserSettings({ initial, configure, close }: Props) {
+	const [remote, setRemote] = useState(initial.config.kind === "kernel");
+	const [draft, setDraft] = useState<Remote>(
+		initial.config.kind === "kernel" ? initial.config : { kind: "kernel", proxy: { mode: "auto" }, vaults: [] },
+	);
+	const [data, setData] = useState(initial);
+	const [adding, setAdding] = useState<"profile" | "vault">();
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState("");
+	async function apply(command: Configure) {
+		setBusy(true);
+		setError("");
+		try {
+			const next = await configure(command);
+			if (command.action === "save") return close();
+			if (command.action === "disconnect") setDraft({ kind: "kernel", proxy: { mode: "auto" }, vaults: [] });
+			if (command.action === "create" && next.created) {
+				const item = next.created;
+				if (command.resource === "profile") setDraft({ ...draft, profile: item.id });
+				else setDraft({ ...draft, vaults: [...new Set([...draft.vaults, item.id])] });
+				const key = command.resource === "profile" ? "profiles" : "vaults";
+				setData({ ...data, [key]: [...(data[key] ?? []).filter((row) => row.id !== item.id), item] });
+				setAdding(undefined);
+			} else setData(next);
+		} catch (e) {
+			setError(String(e));
+		} finally {
+			setBusy(false);
+		}
+	}
+	const load = useEffectEvent(() => apply({ action: "resources" }));
+	useEffect(() => {
+		if (remote && data.account) void load();
+	}, [remote, data.account]);
+	function create(resource: "profile" | "vault") {
+		if (adding !== resource) return null;
+		return (
+			<form
+				className={styles.row}
+				onSubmit={(event) => {
+					event.preventDefault();
+					void apply({ action: "create", resource, name: event.currentTarget.querySelector("input")!.value });
+				}}
+			>
+				<input
+					aria-label={`New ${resource} name`}
+					name="name"
+					placeholder={`${resource} name`}
+					required
+					maxLength={255}
+					pattern="[a-zA-Z0-9._\-]+"
+				/>
+				<button type="button" onClick={() => setAdding(undefined)}>
+					Cancel
+				</button>
+				<button className={styles.primary} type="submit">
+					Create
+				</button>
+			</form>
+		);
+	}
+	const proxy = draft.proxy;
+	return (
+		<div className={styles.pane}>
+			<fieldset className={styles.settings} disabled={busy}>
+				<legend>Browser</legend>
+				<div className={styles.choice}>
+					<button type="button" aria-pressed={!remote} onClick={() => setRemote(false)}>
+						This device
+					</button>
+					<button type="button" aria-pressed={remote} onClick={() => setRemote(true)}>
+						Kernel
+					</button>
+				</div>
+				{!remote ? (
+					<p>Run Chromium on the machine hosting Pi.</p>
+				) : !data.account ? (
+					<section>
+						<SignInForm
+							flow={flowOf(BrowserToolsKind)}
+							label="Connect Kernel"
+							name="Kernel"
+							methods={["oauth"]}
+							onDone={(attempt) => void apply({ action: "connect", attempt })}
+						/>
+					</section>
+				) : (
+					<>
+						<section>
+							<header>
+								Connected to Kernel
+								<button type="button" onClick={() => void apply({ action: "disconnect" })}>
+									Disconnect
+								</button>
+							</header>
+							<p>{data.account}</p>
+						</section>
+						{data.profiles && (
+							<section>
+								<header>
+									Profile
+									<button type="button" onClick={() => setAdding("profile")}>
+										+ New profile
+									</button>
+								</header>
+								<p>Keep cookies and sign-ins between browser sessions.</p>
+								<select
+									aria-label="Profile"
+									value={draft.profile ?? ""}
+									onChange={(e) => setDraft({ ...draft, profile: e.target.value || undefined })}
+								>
+									<option value="">No profile</option>
+									{data.profiles.map((p) => (
+										<option key={p.id} value={p.id}>
+											{p.name}
+										</option>
+									))}
+								</select>
+								{create("profile")}
+							</section>
+						)}
+						<section>
+							<header>Proxy</header>
+							<p>Automatic challenge handling is enabled.</p>
+							<select
+								aria-label="Proxy"
+								value={"id" in proxy ? proxy.id : proxy.mode}
+								onChange={(e) => {
+									const id = e.target.value;
+									setDraft({ ...draft, proxy: id === "auto" || id === "direct" ? { mode: id } : { id } });
+								}}
+							>
+								<option value="auto">Automatic</option>
+								<option value="direct">Direct — no proxy</option>
+								{data.proxies?.map((p) => (
+									<option key={p.id} value={p.id}>
+										{p.name}
+									</option>
+								))}
+							</select>
+						</section>
+						{data.vaults && (
+							<section>
+								<header>
+									Vault
+									<button type="button" onClick={() => setAdding("vault")}>
+										+ New vault
+									</button>
+								</header>
+								<p>Choose what credentials the browser has access to.</p>
+								{data.vaults.map(({ id, name }) => (
+									<label key={id}>
+										{name}
+										<input
+											type="checkbox"
+											checked={draft.vaults.includes(id)}
+											onChange={(e) =>
+												setDraft({
+													...draft,
+													vaults: e.target.checked
+														? [...draft.vaults, id]
+														: draft.vaults.filter((v) => v !== id),
+												})
+											}
+										/>
+									</label>
+								))}
+								{create("vault")}
+							</section>
+						)}
+						<p>
+							Anyone with access to this Pi Roam session may access the browser's signed-in sites and use
+							credentials from the selected vaults and profile.
+						</p>
+					</>
+				)}
+				{error && (
+					<div role="alert" className={styles.error}>
+						{error}
+					</div>
+				)}
+				<footer>
+					<button type="button" onClick={close}>
+						Cancel
+					</button>
+					<button
+						type="button"
+						className={styles.primary}
+						disabled={remote && !data.account}
+						onClick={() => void apply({ action: "save", config: remote ? draft : { kind: "local" } })}
+					>
+						Save changes
+					</button>
+				</footer>
+			</fieldset>
+		</div>
+	);
+}

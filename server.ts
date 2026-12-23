@@ -1,13 +1,17 @@
 import { join } from "node:path";
 import { allow, contribute, defineFacet, deny, invalid, isChordError } from "@earendil-works/pi-roam/v1";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { callerOfPrincipal, givesTo, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { callerOfPrincipal, givesTo, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { CredentialFlows } from "@earendil-works/pi-roam/v1/server/auth";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
+import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { chromium } from "playwright";
 import { browserScope } from "./access.ts";
+import { account, Preferences } from "./account.ts";
 import { BROWSER_SWITCHES, Browser, BrowserToolsKind } from "./contract.ts";
 import { BrowserEngine, localBrowser } from "./engine.ts";
 import { Installer } from "./installer.ts";
+import { kernelFlow } from "./kernel-auth.ts";
 import { messages } from "./messages.ts";
 import { browserPlugin } from "./plugin.ts";
 import type { Reply } from "./protocol.ts";
@@ -27,9 +31,16 @@ export default defineFacet((host) => {
 	serveToolSwitches(host, BrowserToolsKind, BROWSER_SWITCHES, switches);
 	// The engine belongs to this facet, not the page's transient remote hold.
 	const installer = new Installer();
+	let kernel: ReturnType<typeof account>;
 	let engine: BrowserEngine | undefined;
 	contribute(host, browserPlugin.id("runtime"), (self) => {
 		const runtime = self.registry(ServerRuntime);
+		kernel = account(
+			self.document(Preferences),
+			self.get(Secrets, {}),
+			self.get(OneThing, { kind: BrowserToolsKind.name }),
+		);
+		self.contribute(CredentialFlows, [kernelFlow(kernel.registration)]);
 		self.open(
 			async () => {
 				engine = new BrowserEngine(localBrowser(join(runtime.value.dataDir, browserPlugin.name), chromium));
@@ -46,6 +57,16 @@ export default defineFacet((host) => {
 		({ session }, _principal, _admitted, self) => {
 			const things = self.get(Things, {});
 			return {
+				configure: async ({ conversation, command }, ctx) => {
+					const scope = await browserScope(things, session, conversation, ctx);
+					if (!scope.install) return null;
+					try {
+						return await kernel.configure(scope.project, command, ctx);
+					} catch (error) {
+						if (isChordError(error)) throw error;
+						throw invalid("args", "Kernel request failed. Check your connection and permissions.");
+					}
+				},
 				run: async ({ conversation, command }, ctx) => {
 					const scope = await browserScope(things, session, conversation, ctx);
 					if (!engine) throw invalid("args", "Browser is not ready");
