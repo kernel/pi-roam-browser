@@ -6,7 +6,13 @@
 
 Do not attach real credentials, profiles, sign-in links, session transcripts or unredacted screenshots. For a transfer issue, use disposable files. Never test against someone else's session or data.
 
-## What the plugin protects
+## Kernel browsers
+
+The Pi owner controls the OAuth connection and project settings. The browser session is shared with people who can message the agent. Kernel tools are for the main agent only. Only attach vaults and profiles whose use by these participants you authorize. A browser REPL can inspect filled fields and run arbitrary code in the remote environment. Vault operations include payments and deletion. A tool switch limits calls through the plugin, not what can happen in a signed-in website.
+
+Pi Secrets stores the OAuth credential. The owner opens hosted approval links in the Browser pane. Use a dedicated test project for integration tests. Do not send private browser URLs, authorization redirects, collection links or reports containing personal data to an agent.
+
+## What the local plugin protects
 
 - **Session access.** On each call the server checks that the caller is the session's own worker or a person who may message its agent (Participant or above), the conversation's membership and a working folder on This device. Viewers and other sessions' agents must not gain browser access. File transfers from the pane need hands-on access to This device; only the owner installs Chromium.
 - **Profiles and tabs.** Chromium runs on the Pi Roam server with its sandbox enabled. Projects have separate profiles. Conversations in the same project have separate tabs but intentionally share cookies and site storage.

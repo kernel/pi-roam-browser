@@ -26,6 +26,7 @@ export type Configure = Static<typeof Configure>;
 const Resource = obj({ id: str(), name: str() });
 export const Settings = obj({
 	config: Config,
+	links: opt(arr(obj({ label: str(), url: str() }))),
 	account: opt(str()),
 	created: opt(Resource),
 	profiles: opt(arr(Resource)),

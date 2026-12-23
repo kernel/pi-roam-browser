@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Run a project's browser on Kernel instead of this device. Connect with OAuth, select or create profiles and vaults, and choose a proxy in the Browser pane. The main agent gets Kernel's browser REPL, vaults, tasks and reports during the session.
+
 ### Changed
 
 - Everyone who may message a session (Participant and above) can use its browser, not only the owner of a session shared with nobody.

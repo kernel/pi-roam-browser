@@ -1,6 +1,7 @@
 import {
 	arr,
 	BACKGROUND_CONTEXT,
+	bool,
 	type Ctx,
 	type HandleOf,
 	invalid,
@@ -31,7 +32,7 @@ export const Preferences = browserPlugin.document("kernel", {
 	schema: obj({
 		clients: arr(obj({ redirect: str(), id: str() })),
 		connection: opt(Connection),
-		projects: arr(obj({ project: str(), config: Remote })),
+		projects: arr(obj({ project: str(), config: Remote, authorized: bool() })),
 	}),
 	initial: () => ({ clients: [], projects: [] }),
 });
@@ -48,9 +49,11 @@ export function account(
 	seed: Reference<typeof OneThing>,
 ) {
 	let sdk: Kernel | undefined;
-	function client() {
+	function client(project?: string) {
 		const connection = prefs.value.connection;
 		if (!connection) throw invalid("args", "Connect Kernel in Browser settings.");
+		if (project && !prefs.value.projects.some((p) => p.project === project && p.authorized))
+			throw invalid("args", "Save your project settings to use this Kernel connection.");
 		sdk ??= kernelClient(credentialStore(secrets, connection.thing, connection.token));
 		return sdk;
 	}
@@ -70,10 +73,10 @@ export function account(
 		return id;
 	}
 	async function configure(project: string, command: Configure, ctx: Ctx<PiRoamPrincipal>): Promise<Settings> {
-		if (ctx.principal?.kind !== "person") throw invalid("args", "Only the owner can configure Kernel.");
 		const current = prefs.value.connection;
-		const result: Settings = { config: config(project) };
+		const result: Omit<Settings, "config"> = {};
 		if (command.action === "connect") {
+			if (ctx.principal?.kind !== "person") throw invalid("args", "Only the owner can configure Kernel.");
 			if (current) throw invalid("args", "Disconnect the current Kernel account first.");
 			const thing = await until(seed.thing, (id) => id !== "", ctx);
 			const { token, metadata } = await saveSignInCredential(
@@ -98,6 +101,10 @@ export function account(
 		} else if (command.action === "disconnect" && current) {
 			await prefs.change((draft) => {
 				delete draft.connection;
+				for (const row of draft.projects) {
+					row.authorized = false;
+					row.config = { kind: "kernel", vaults: [], proxy: { mode: "auto" } };
+				}
 			}, ctx);
 			sdk = undefined;
 			await secrets.remove({ thing: current.thing, token: current.token }, BACKGROUND_CONTEXT);
@@ -106,9 +113,8 @@ export function account(
 			if (next.kind === "kernel" && !current) throw invalid("args", "Connect Kernel first.");
 			await prefs.change((draft) => {
 				draft.projects = draft.projects.filter((row) => row.project !== project);
-				if (next.kind === "kernel") draft.projects.push({ project, config: next });
+				if (next.kind === "kernel") draft.projects.push({ project, config: next, authorized: true });
 			}, ctx);
-			result.config = next;
 		} else if (command.action === "create") {
 			const body = { name: command.name };
 			const { id, name } =
@@ -125,7 +131,7 @@ export function account(
 		}
 		const connection = prefs.value.connection;
 		if (connection) result.account = `${connection.org} · ${connection.projects.join(", ") || "Default project"}`;
-		return result;
+		return { ...result, config: config(project) };
 	}
 	return { client, config, registration, configure, prefs };
 }

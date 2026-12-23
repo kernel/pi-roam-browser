@@ -51,9 +51,8 @@ test("Kernel sign-in uses Pi's return address, public registration, S256 and the
 	assert.equal(sent.get("code_challenge_method"), "S256");
 });
 
-test("concurrent calls rotate once, persist before use and survive restart and a 401", async (t) => {
-	let n = 0;
-	let stored: Credential = {
+function expiredCredential(): Credential {
+	return {
 		org: "test",
 		projects: [],
 		scopes: [],
@@ -62,6 +61,11 @@ test("concurrent calls rotate once, persist before use and survive restart and a
 		refresh: "refresh-0",
 		expiresAt: 0,
 	};
+}
+
+test("concurrent calls rotate once, persist before use and survive restart and a 401", async (t) => {
+	let n = 0;
+	let stored = expiredCredential();
 	const store = {
 		read: async () => stored,
 		write: async (c: Credential) => {
@@ -94,4 +98,33 @@ test("concurrent calls rotate once, persist before use and survive restart and a
 	stored.expiresAt = 0;
 	await kernelClient(store).profiles.retrieve("profile");
 	assert.equal(n, 3);
+});
+
+test("refresh survives a DNS failure but never replays an uncertain exchange", async (t) => {
+	let saved = expiredCredential();
+	const store = {
+		read: async () => saved,
+		write: async (value: Credential) => {
+			saved = value;
+		},
+	};
+	let attempts = 0;
+	t.mock.method(globalThis, "fetch", async (url: string) => {
+		if (!String(url).endsWith("/token")) return Response.json({ id: "profile" });
+		attempts++;
+		if (attempts === 1)
+			throw new TypeError("fetch failed", {
+				cause: Object.assign(new Error("DNS unavailable"), { code: "EAI_AGAIN" }),
+			});
+		if (attempts === 2) return Response.json(grant(1));
+		throw new DOMException("Response lost", "TimeoutError");
+	});
+	const request = () => kernelClient(store).profiles.retrieve("profile");
+	await assert.rejects(request());
+	await request();
+	assert.equal(saved.refresh, "refresh-1");
+	saved.expiresAt = 0;
+	await assert.rejects(request());
+	await assert.rejects(request(), /Reconnect/);
+	assert.equal(attempts, 3);
 });

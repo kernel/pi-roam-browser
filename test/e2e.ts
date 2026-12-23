@@ -306,3 +306,61 @@ document.addEventListener("selectionchange", report);
 		await server.close(context);
 	}
 });
+
+it("connects from the pane through the Pi callback and refreshes before listing resources", async (t) => {
+	const server = await testServer({ ...localServer, plugins: [await pluginRoot(t), TEST_MODEL_PROVIDER] }, context);
+	t.after(() => server.close(context));
+	const origin = `http://127.0.0.1:${server.port}`;
+	const { token, path } = await session(server, "about:blank");
+	await using browser = await chromium.launch({ channel: "chromium" });
+	const page = await browser.newPage({
+		viewport: { width: 1500, height: 900 },
+		storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: SIGN_IN_STORAGE, value: token }] }] },
+	});
+	page.setDefaultTimeout(10000);
+	const original = fetch;
+	const grants: string[] = [];
+	t.mock.method(globalThis, "fetch", async (input: string, init: RequestInit) => {
+		const url = new URL(String(input));
+		if (url.hostname === "auth.onkernel.com") {
+			if (url.pathname === "/register") return Response.json({ client_id: "testing" });
+			const grant = new URLSearchParams(String(init.body)).get("grant_type")!;
+			grants.push(grant);
+			return Response.json({
+				access_token: `test-${grants.length}`,
+				refresh_token: `rotate-${grants.length}`,
+				expires_in: grants.length === 1 ? 1 : 3600,
+				scope: "openid browsers:create browsers:use browsers:delete profiles:read vaults:read proxies:read",
+				org_id: "test-org",
+			});
+		}
+		if (url.hostname === "api.onkernel.com") {
+			assert.equal(new Headers(init.headers).get("authorization"), "Bearer test-2");
+			return Response.json([{ id: "test-id", name: `Test ${url.pathname.slice(1)}` }]);
+		}
+		return original(input, init);
+	});
+	await page.context().route("https://auth.onkernel.com/**", async (route) => {
+		const params = new URL(route.request().url()).searchParams;
+		const callback = new URL(params.get("redirect_uri")!);
+		assert.equal(callback.origin, origin);
+		callback.search = new URLSearchParams({
+			code: "ok",
+			state: params.get("state")!,
+			iss: "https://auth.onkernel.com",
+		}).toString();
+		await route.fulfill({ status: 302, headers: { location: callback.href } });
+	});
+	await page.goto(origin + path);
+	await ask(page, "Open browser", "Navigation complete");
+	await page.getByRole("button", { name: "Browser settings" }).click();
+	await page.getByRole("button", { name: "Kernel", exact: true }).click();
+	await page.getByRole("button", { name: "Connect Kernel" }).click();
+	await page.getByRole("checkbox", { name: "Test vaults" }).check();
+	await page.getByLabel("Profile", { exact: true }).selectOption("test-id");
+	await page.getByRole("button", { name: "Save changes" }).click();
+	await page.getByRole("button", { name: "Open Kernel browser" }).waitFor();
+	assert.deepEqual(grants, ["authorization_code", "refresh_token"]);
+	assert.deepEqual(server.errors, []);
+	assert.deepEqual(server.pageErrors, []);
+});

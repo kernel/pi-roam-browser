@@ -204,6 +204,8 @@ export type OpenBrowser = (project: string) => Promise<BrowserSession>;
 
 type Group = { tabs: Tab[]; active?: Tab; opening?: Promise<void>; agents: number };
 
+type Operation = { action: "kernel"; execute: (signal: AbortSignal) => Promise<unknown> };
+
 // A persistent Chromium profile can only be opened once. Conversations have
 // independent tab groups, but share authentication and the pause: people and agents use
 // the pages side by side until someone pauses the agents.
@@ -230,6 +232,20 @@ export class Project {
 		this.timer = setTimeout(() => {
 			void this.expire().catch(() => {});
 		}, this.idleMs).unref();
+	}
+
+	async followVisibleTab(conversation: string) {
+		const group = this.groups.get(conversation);
+		if (!group || group.tabs.length < 2) return;
+		const visible = await Promise.all(
+			group.tabs.map(async (tab) =>
+				(await tab.page.evaluate(() => document.visibilityState === "visible").catch(() => false))
+					? tab
+					: undefined,
+			),
+		);
+		const tab = visible.find((t) => t !== undefined);
+		if (tab && group.tabs.includes(tab)) group.active = tab;
 	}
 
 	async close() {
@@ -284,7 +300,6 @@ export class Project {
 				throw error;
 			});
 		const { context, remote } = await this.session;
-
 		const blank = this.blank;
 		this.blank = undefined;
 		if (!remote || !group.tabs.length || additional) {
@@ -327,7 +342,7 @@ export class Project {
 		};
 	}
 
-	async run(scope: Scope, command: Command): Promise<Reply> {
+	async run(scope: Scope, command: Command | Operation): Promise<Reply> {
 		const { agent, conversation } = scope;
 		const { action } = command;
 		if (agent && ["state", "pause", "resume", "install", "fit"].includes(action))
@@ -375,6 +390,9 @@ export class Project {
 			signal?.throwIfAborted();
 			if (!first && (action === "new" || (action === "navigate" && !group.active))) await this.create(group, true);
 			signal?.throwIfAborted();
+			if (command.action === "kernel") {
+				return { result: await command.execute(this.access.signal) };
+			}
 			return await this.act(group, command, scope.folder, signal);
 		} finally {
 			if (agent) group.agents--;
@@ -386,7 +404,8 @@ export class Project {
 
 	private async act(group: Group, command: Command, folder: string, signal?: AbortSignal): Promise<Reply> {
 		if (command.action === "state") {
-			if (group.active?.fitPane && command.pane) await group.active.resize(command.pane);
+			if (group.active?.fitPane && (command.pane || !group.active.page.viewportSize()))
+				await group.active.resize(command.pane ?? viewport);
 			return { state: await this.watch(group, command.since, command.viewer) };
 		}
 		if (command.action === "tabs") return { result: await this.state(group) };

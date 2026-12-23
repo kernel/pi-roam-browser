@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { BACKGROUND_CONTEXT, type Reference, type ThingId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT, invalid, type Reference, type ThingId } from "@earendil-works/pi-roam/v1";
 import { flowOf } from "@earendil-works/pi-roam/v1/auth";
 import type { CredentialFlow } from "@earendil-works/pi-roam/v1/server/auth";
 import { type Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
@@ -15,7 +15,7 @@ const scope = [
 	"profiles:create profiles:read profiles:use profiles:write",
 	"proxies:read proxies:use",
 	"vaults:create vaults:read vaults:use vaults:write vaults:delete",
-	"vault_provider_configs:use credentials:use credential_providers:use",
+	"vault_provider_configs:use auth_connections:use credentials:use credential_providers:use",
 	"tasks:create tasks:read tasks:write",
 ].join(" ");
 
@@ -139,14 +139,27 @@ export function kernelClient(store: ReturnType<typeof credentialStore>) {
 		credentials: async (options) => {
 			let credential = await store.read();
 			if (!first || options?.forceRefresh || credential.expiresAt <= Date.now() / 1000 + 60) {
-				if (!credential.refresh) throw new Error("Reconnect your Kernel account.");
+				if (!credential.refresh) throw invalid("args", "Reconnect your Kernel account in Browser settings.");
 				// Replaying an already consumed refresh token revokes its family, even after a crash.
 				await store.write({ ...credential, refresh: "" });
-				credential = await exchange(
-					credential.client,
-					{ grant_type: "refresh_token", refresh_token: credential.refresh },
-					AbortSignal.timeout(30_000),
-				);
+				try {
+					credential = await exchange(
+						credential.client,
+						{ grant_type: "refresh_token", refresh_token: credential.refresh },
+						AbortSignal.timeout(30_000),
+					);
+				} catch (error) {
+					// Only a failed connection proves the issuer never received this generation.
+					const cause = error instanceof TypeError ? error.cause : undefined;
+					if (
+						cause &&
+						typeof cause === "object" &&
+						"code" in cause &&
+						["EAI_AGAIN", "ENOTFOUND", "ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT"].includes(String(cause.code))
+					)
+						await store.write(credential);
+					throw error;
+				}
 				await store.write(credential);
 			}
 			first = false;

@@ -69,6 +69,7 @@ export function BrowserSettings({ initial, configure, close }: Props) {
 		);
 	}
 	const proxy = draft.proxy;
+	const unavailable = draft.vaults.filter((id) => data.vaults && !data.vaults.some((v) => v.id === id));
 	return (
 		<div className={styles.pane}>
 			<fieldset className={styles.settings} disabled={busy}>
@@ -119,6 +120,9 @@ export function BrowserSettings({ initial, configure, close }: Props) {
 									onChange={(e) => setDraft({ ...draft, profile: e.target.value || undefined })}
 								>
 									<option value="">No profile</option>
+									{draft.profile && !data.profiles.some((p) => p.id === draft.profile) && (
+										<option value={draft.profile}>Unavailable profile</option>
+									)}
 									{data.profiles.map((p) => (
 										<option key={p.id} value={p.id}>
 											{p.name}
@@ -141,6 +145,9 @@ export function BrowserSettings({ initial, configure, close }: Props) {
 							>
 								<option value="auto">Automatic</option>
 								<option value="direct">Direct — no proxy</option>
+								{"id" in proxy && !data.proxies?.some((p) => p.id === proxy.id) && (
+									<option value={proxy.id}>Unavailable proxy</option>
+								)}
 								{data.proxies?.map((p) => (
 									<option key={p.id} value={p.id}>
 										{p.name}
@@ -152,28 +159,35 @@ export function BrowserSettings({ initial, configure, close }: Props) {
 							<section>
 								<header>
 									Vault
-									<button type="button" onClick={() => setAdding("vault")}>
+									<button
+										type="button"
+										disabled={draft.vaults.length >= 20}
+										onClick={() => setAdding("vault")}
+									>
 										+ New vault
 									</button>
 								</header>
 								<p>Choose what credentials the browser has access to.</p>
-								{data.vaults.map(({ id, name }) => (
-									<label key={id}>
-										{name}
-										<input
-											type="checkbox"
-											checked={draft.vaults.includes(id)}
-											onChange={(e) =>
-												setDraft({
-													...draft,
-													vaults: e.target.checked
-														? [...draft.vaults, id]
-														: draft.vaults.filter((v) => v !== id),
-												})
-											}
-										/>
-									</label>
-								))}
+								{[...data.vaults, ...unavailable.map((id) => ({ id, name: `Unavailable vault (${id})` }))].map(
+									({ id, name }) => (
+										<label key={id}>
+											{name}
+											<input
+												type="checkbox"
+												checked={draft.vaults.includes(id)}
+												disabled={draft.vaults.length >= 20 && !draft.vaults.includes(id)}
+												onChange={(e) =>
+													setDraft({
+														...draft,
+														vaults: e.target.checked
+															? [...draft.vaults, id]
+															: draft.vaults.filter((v) => v !== id),
+													})
+												}
+											/>
+										</label>
+									),
+								)}
 								{create("vault")}
 							</section>
 						)}
@@ -188,6 +202,7 @@ export function BrowserSettings({ initial, configure, close }: Props) {
 						{error}
 					</div>
 				)}
+				<p>Saving closes open browsers in this project.</p>
 				<footer>
 					<button type="button" onClick={close}>
 						Cancel

@@ -22,8 +22,9 @@ import {
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { BrowserSettings } from "./browser-settings.tsx";
-import { BROWSER_SWITCHES, Browser, BrowserToolsKind } from "./contract.ts";
+import { BROWSER_SWITCHES, Browser, BrowserToolsKind, KernelToolsKind } from "./contract.ts";
 import { feedback } from "./feedback.ts";
+import { KERNEL_SWITCHES } from "./kernel-tools.ts";
 import { messages } from "./messages.ts";
 import styles from "./pane.module.css";
 import { BrowserPane } from "./pane.tsx";
@@ -56,6 +57,29 @@ export default defineFacet((_host, self) => {
 			},
 		}),
 	]);
+	const headings: Record<string, string> = {
+		open: "Browser",
+		list_vaults: "Browser vaults",
+		create_task: "Browser tasks",
+		list_report_types: "Browser reports",
+	};
+	switchesPage(self, KernelToolsKind, {
+		makeRow: CheckRow,
+		icon: PublicIcon,
+		switches: KERNEL_SWITCHES,
+		labels: Object.fromEntries(
+			KERNEL_SWITCHES.map((name) => [
+				name,
+				{
+					label: messages.message("tool", name[0].toUpperCase() + name.slice(1).replaceAll("_", " ")),
+					heading: headings[name] ? messages.message("tool", headings[name]) : undefined,
+				},
+			]),
+		) as Record<(typeof KERNEL_SWITCHES)[number], SwitchLabel>,
+		title: messages.message("tool", "Kernel browser tools"),
+		note: messages.message("tool", "Available to the main agent when this project uses Kernel."),
+		hiddenLine: messages.message("hidden"),
+	});
 	switchesPage(self, BrowserToolsKind, {
 		makeRow: CheckRow,
 		icon: PublicIcon,
@@ -77,7 +101,7 @@ function BrowserView({ session, conversation, route }: SidePartProps<Conversatio
 }
 
 const none = [] as const;
-const readBrowser = ["mode"] as const;
+const readBrowser = ["mode", "notice"] as const;
 function Connected({
 	session,
 	conversation,
@@ -100,10 +124,10 @@ function Connected({
 		setSettings(result.value);
 		return result.value;
 	}
-	const ready = !!browser;
+	const ready = browser ? `${browser.data.mode}:${browser.data.notice}` : undefined;
 	const read = useEffectEvent(() => configure({ action: "read" }));
 	useEffect(() => {
-		if (ready) void read().catch(() => setSettings(undefined));
+		if (ready !== undefined) void read().catch(() => setSettings(undefined));
 	}, [ready]);
 	const feed = useHeld(AgentConversation, { session, conversation }, none);
 	const sender = feed.kind === "ready" ? feed.held : undefined;
@@ -174,6 +198,13 @@ function Connected({
 					</button>
 				)}
 			</div>
+			{!local &&
+				mode !== "kernel" &&
+				settings?.links?.map(({ label, url }) => (
+					<a href={url} key={url} target="_blank" rel="noreferrer">
+						Kernel · {label.replaceAll("_", " ")} ↗
+					</a>
+				))}
 			{editing && settings ? (
 				<BrowserSettings initial={settings} configure={configure} close={() => setEditing(false)} />
 			) : mode === "kernel" ? (

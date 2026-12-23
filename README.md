@@ -6,22 +6,46 @@ Open a real Chromium tab beside your Pi Roam conversation. Ask Pi to try a workf
 
 *The demo uses a local example page and a scripted agent.*
 
-This is a fork of [Roland Kakonyi's plugin](https://github.com/rolandkakonyi/pi-roam-browser). It adds touch, use by you and Pi at the same time, shared sessions and a faster stream. It keeps the plugin's name, so install one or the other.
+This fork adds Kernel to [Mario Zechner's shared browser](https://github.com/badlogic/pi-roam-browser), based on [Roland Kakonyi's plugin](https://github.com/rolandkakonyi/pi-roam-browser). All three use the same plugin name. Install only one.
 
 ## Install
 
 In **Plugins → Add plugin**, paste the following source, review it and install:
 
 ```text
-git:github.com/badlogic/pi-roam-browser@main
+git:github.com/kernel/pi-roam-browser@main
 ```
 
-Open a session with a working folder on **This device**, then choose **+ → Browser**. Select **Install Chromium** if prompted. The plugin downloads Playwright's matching Chromium build on the Pi Roam server. It doesn't use your personal Chrome profile.
+Open a session with a working folder on **This device**, then choose **+ → Browser**. For local browsing, select **Install Chromium** if prompted. The plugin downloads Playwright's matching Chromium build on the Pi Roam server. It doesn't use your personal Chrome profile.
 
-- **Requirements:** Pi Roam 1.10 or later in the 1.x series, network access for installation, and a host that supports sandboxed Chromium. For Linux setup, see [Contributing](CONTRIBUTING.md#run-locally).
+- **Requirements:** Pi Roam 1.10 or later in the 1.x series, network access for installation, and, for local browsing, a host that supports sandboxed Chromium. For Linux setup, see [Contributing](CONTRIBUTING.md#run-locally).
 - **Updates:** `@main` follows the branch when you update the plugin. To stay on one version, replace `@main` with a commit. Install only sources you trust: plugin code runs on the server.
 
-## Try it
+## Run the browser on Kernel
+
+1. In the Browser pane, open **Browser settings** → **Kernel** → **Connect Kernel**. The Pi owner signs in once for this Pi. Select the Kernel project and approve the permissions on the consent page. Use HTTPS or localhost to open Pi.
+2. Pick a profile or choose **New profile**. Changes to the selected profile are always saved on close. No profile means the next browser starts fresh. Choose Automatic, Direct or a saved proxy and check the vaults this project may use.
+3. **Save changes**, then **Open Kernel browser** or ask the main agent to open it. Saving replaces the browser configuration for the Pi project (or this session outside a project). It closes the project's open browsers. The local Chromium install is not needed.
+
+Kernel runs a headful browser with automatic challenge handling. `localhost` is inside that browser's environment, not the Pi server. The pane streams the same page the agent operates. Local file transfer is unavailable. Use **Close browser** to release the session and save its profile; the pane alone does not keep it alive after 30 minutes of inactivity. A second session on this Pi cannot write the same profile at the same time. **Disconnect** closes all Kernel browsers on this Pi and forgets the OAuth credential. It does not switch projects back to local browsing.
+
+**Share only with trusted participants.** Anyone with access to this Pi Roam session may access the browser's signed-in sites and use credentials from the selected vaults and profile. Selected vaults allow item changes, deletion, wallet and payment operations, subject to the permissions you grant. Use a dedicated vault. The owner opens collection and approval links in the pane, not in agent chat. Pausing prevents new agent calls and withholds pending results, but does not stop code already running in the browser.
+
+Pi refreshes access automatically. If the connection drops after Kernel receives a refresh but before Pi receives the new credential, disconnect and reconnect in Browser settings. Reusing the previous credential would revoke the sign-in. Disconnecting clears the resource selections for all projects on this Pi.
+
+### Kernel agent tools
+
+The main agent calls `rolandkakonyi__browser__kernel__open({})` in code mode. On the next request it gets the browser REPL, browser vaults, browser tasks and browser reports instead of the local tools. Configure individual switches under **Kernel browser tools**. The REPL executes persistent Node.js in the remote browser environment, not on the Pi server.
+
+```js
+const k = tools.rolandkakonyi__browser__kernel__repl;
+const result = await k({ code: 'await gotoUrl("https://example.org"); await waitForElement("h1"); repl.write(await js(() => document.title))' });
+for (const part of result.content ?? []) part.type === "image" ? image(part) : text(part.text);
+```
+
+Task creation links the current browser. A task made in this Pi session can link another browser for the same goal until plugin restart or disconnect. Reports are immutable: keep credentials, personal information and payment details out of them.
+
+## Try it locally
 
 > Open http://localhost:3000, try signing up with a test account, and check the console for errors.
 
@@ -39,7 +63,7 @@ Drag the divider to change the page's actual viewport. Click the dimensions for 
 
 <img src="docs/browser.png" width="800" alt="The Mobile preset shows a 390 by 844 CSS pixel viewport beside the agent's layout review.">
 
-## Limitations
+## Local browser limitations
 
 - **Sessions on This device only.** Chromium runs on the Pi Roam server, as the server's user and on its network. A session that works in a sandbox or on another machine can't use it: the browser would give its agents a way out to the server and its local services, and file transfers would open the folder's path on the wrong machine.
 - **Chromium is not part of the install.** The owner clicks **Install Chromium** once, and again when an update brings a newer Playwright. Agents can't install it.
@@ -50,7 +74,7 @@ Drag the divider to change the page's actual viewport. Click the dimensions for 
 - **Pictures only.** No sound, at most 30 frames a second, and text is slightly soft while the page moves.
 - **Restarts close tabs.** So do plugin updates and 30 minutes without interaction. Sign-ins and site data stay.
 
-## Before you sign in
+## Before you sign in locally
 
 **Everyone who may message the session can use its browser,** with the project's sign-ins: where Pi has a shell on the server, they could ask it to do the same. Viewers can't. Moving files from the pane needs hands-on access to This device, and only the owner installs Chromium.
 
@@ -60,7 +84,7 @@ Drag the divider to change the page's actual viewport. Click the dimensions for 
 
 Unless you pause Pi, it can read everything you do in the page. **Pause Pi** stops browser tools, not scripts already running or other tools such as the shell. Read the [security boundaries and private reporting instructions](SECURITY.md) before using authenticated sites.
 
-## Agent tools
+## Local agent tools
 
 Pi Roam exposes `rolandkakonyi__browser__tools` through code mode. Use **Browser tools** in Settings to switch individual tools off. `evaluate` executes arbitrary JavaScript expressions, including promises, in the active page. It can read or change authenticated site data. Disabling it does not prevent other interactions with signed-in sites.
 

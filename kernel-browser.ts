@@ -22,11 +22,26 @@ type Active = {
 	pages: Project;
 	key: string;
 	browserId?: string;
+	links: { label: string; url: string }[];
 	closing?: Promise<void>;
 };
 
 /** A remote browser has one REPL, so its pages belong to one session's main conversation. */
 export class KernelBrowsers {
+	private goals = new Map<string, Set<string>>();
+	tasks(session: string, scope: Scope) {
+		const key = `${scope.project}:${session}`;
+		let tasks = this.goals.get(key);
+		if (!tasks) {
+			tasks = new Set();
+			this.goals.set(key, tasks);
+		}
+		return tasks;
+	}
+	links(session: string, scope: Scope) {
+		const active = this.sessions.get(session);
+		return active?.project === scope.project ? active.links : [];
+	}
 	private sessions = new Map<string, Active>();
 	private live: Pick<Writable<Record<string, string>>, "value" | "set">;
 	constructor(live: KernelBrowsers["live"]) {
@@ -40,6 +55,8 @@ export class KernelBrowsers {
 	}
 
 	async open(session: string, scope: Scope, config: Remote, api: Kernel) {
+		const previous = this.sessions.get(session);
+		if (previous && previous.project !== scope.project) await this.stop(session);
 		const existing = this.sessions.get(session);
 		if (existing) return this.get(session, scope).pages.run(scope, { action: "tabs" });
 		if (config.profile && [...this.sessions.values()].some((value) => value.profile === config.profile))
@@ -48,6 +65,7 @@ export class KernelBrowsers {
 			project: scope.project,
 			profile: config.profile,
 			key: randomUUID(),
+			links: [],
 			pages: new Project(
 				() =>
 					attach(
@@ -55,7 +73,8 @@ export class KernelBrowsers {
 						config,
 						(id) => {
 							active.browserId = id;
-							if (!active.closing) this.live.set({ ...this.live.value, [session]: active.key });
+							if (!active.closing)
+								this.live.set({ ...this.live.value, [`${scope.project}:${session}`]: active.key });
 						},
 						() => void this.stop(session).catch(() => {}),
 					),
@@ -75,7 +94,7 @@ export class KernelBrowsers {
 		if (this.sessions.get(session) !== active) return;
 		this.sessions.delete(session);
 		const next = { ...this.live.value };
-		delete next[session];
+		delete next[`${active.project}:${session}`];
 		this.live.set(next);
 	}
 	async stop(session: string) {
@@ -85,6 +104,7 @@ export class KernelBrowsers {
 		await active.closing;
 	}
 	async close(project?: string) {
+		if (!project) this.goals.clear();
 		await Promise.all(
 			[...this.sessions].filter(([, a]) => !project || a.project === project).map(([id]) => this.stop(id)),
 		);
