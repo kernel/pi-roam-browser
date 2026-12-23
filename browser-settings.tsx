@@ -8,6 +8,7 @@ import type { Configure, Remote, Settings } from "./settings.ts";
 type Props = {
 	initial: Settings;
 	startOnKernel?: boolean;
+	openAfterSave?: () => Promise<void>;
 	configure: (command: Configure) => Promise<Settings>;
 	close: () => void;
 };
@@ -36,7 +37,7 @@ export function KernelSetup({ initial, configure, open }: Pick<Props, "initial" 
 	);
 }
 
-export function BrowserSettings({ initial, startOnKernel, configure, close }: Props) {
+export function BrowserSettings({ initial, startOnKernel, configure, close, openAfterSave }: Props) {
 	const [remote, setRemote] = useState(startOnKernel || initial.config.kind === "kernel");
 	const [draft, setDraft] = useState<Remote>(
 		initial.config.kind === "kernel" ? initial.config : { kind: "kernel", proxy: { mode: "auto" }, vaults: [] },
@@ -50,7 +51,10 @@ export function BrowserSettings({ initial, startOnKernel, configure, close }: Pr
 		setError("");
 		try {
 			const next = await configure(command);
-			if (command.action === "save") return close();
+			if (command.action === "save") {
+				if (command.config.kind === "kernel") await openAfterSave?.();
+				return close();
+			}
 			if (command.action === "disconnect") setDraft({ kind: "kernel", proxy: { mode: "auto" }, vaults: [] });
 			if (command.action === "create" && next.created) {
 				const item = next.created;
@@ -242,7 +246,7 @@ export function BrowserSettings({ initial, startOnKernel, configure, close }: Pr
 						disabled={remote && !data.account}
 						onClick={() => void apply({ action: "save", config: remote ? draft : { kind: "local" } })}
 					>
-						Save changes
+						{remote && openAfterSave ? "Save and open" : "Save changes"}
 					</button>
 				</footer>
 			</fieldset>

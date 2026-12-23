@@ -49,10 +49,13 @@ export function account(
 	seed: Reference<typeof OneThing>,
 ) {
 	let sdk: Kernel | undefined;
+	function authorized(project: string) {
+		return prefs.value.projects.some((p) => p.project === project && p.authorized);
+	}
 	function client(project?: string) {
 		const connection = prefs.value.connection;
 		if (!connection) throw invalid("args", "Connect Kernel in Browser settings.");
-		if (project && !prefs.value.projects.some((p) => p.project === project && p.authorized))
+		if (project && !authorized(project))
 			throw invalid("args", "Save your project settings to use this Kernel connection.");
 		sdk ??= kernelClient(credentialStore(secrets, connection.thing, connection.token));
 		return sdk;
@@ -133,5 +136,5 @@ export function account(
 		if (connection) result.account = `${connection.org} · ${connection.projects.join(", ") || "Default project"}`;
 		return { ...result, config: config(project) };
 	}
-	return { client, config, registration, configure, prefs };
+	return { client, config, authorized, registration, configure, prefs };
 }

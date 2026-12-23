@@ -6,12 +6,10 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import { flowOf } from "@earendil-works/pi-roam/v1/auth";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
 import {
 	ROOT_CONVERSATION as conversation,
-	ids,
 	owner,
 	TEST_MODEL_PROVIDER,
 	testHarness,
@@ -38,23 +36,7 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 	const server = await testServer({ ...localServer, plugins: [root, TEST_MODEL_PROVIDER] }, context);
 	t.after(() => server.close(context));
 	const user = await owner(server, context);
-	const machine = await server.host.root(
-		async (ctx) =>
-			ids.thing(
-				await until(
-					(await ctx.get(OneThing, { kind: ThisDevice.name })).thing,
-					(id) => id !== "",
-					within("machine", ctx),
-				),
-				ThisDevice,
-			),
-		context,
-	);
-	const h = await testHarness(
-		server,
-		{ plugins: [root], location: { machine, folder: ids.folder(server.home) } },
-		context,
-	);
+	const h = await testHarness(server, { plugins: [root] }, context);
 	t.after(() => h.close(context));
 	const calls: string[] = [];
 	const original = fetch;
@@ -98,6 +80,23 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 		}
 		throw Error("unexpected request");
 	});
+	const ask = async (code: string) => {
+		h.respond([
+			fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("ok")]),
+		]);
+		assert.equal((await h.ask("use the browser", context)).status, "done");
+		const result = h
+			.results()
+			.filter((r) => r.tool === "codemode")
+			.at(-1)!;
+		assert.equal(result.isError, false, `${result.text} ${calls.join(", ")}`);
+		return result.text;
+	};
+	const open = "return await tools.rolandkakonyi__browser__kernel__open({})";
+	assert.match(await ask(open), /setup_required/);
+	assert.match(h.sections().get("kernel-browser") ?? "", /Do not substitute the CLI/);
+	assert.deepEqual(calls, []);
 	await server.host.root(
 		async (ctx) => {
 			const browser = await ctx.get(Browser, { session: h.session });
@@ -130,20 +129,7 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 		context,
 		{ principal: user },
 	);
-	const ask = async (code: string) => {
-		h.respond([
-			fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
-			fauxAssistantMessage([fauxText("ok")]),
-		]);
-		assert.equal((await h.ask("use the browser", context)).status, "done");
-		const result = h
-			.results()
-			.filter((r) => r.tool === "codemode")
-			.at(-1)!;
-		assert.equal(result.isError, false, `${result.text} ${calls.join(", ")}`);
-		return result.text;
-	};
-	await ask("await tools.rolandkakonyi__browser__kernel__open({})");
+	assert.match(await ask(open), /opened/);
 	assert.match(
 		await ask(`const task=await tools.rolandkakonyi__browser__kernel__create_task({description:'test'});
  const result=await tools.rolandkakonyi__browser__kernel__repl({code:'repl.write("hello")'});

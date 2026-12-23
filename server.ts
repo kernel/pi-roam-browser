@@ -158,11 +158,11 @@ export default defineFacet((host) => {
 				start: async ({ conversation }, ctx) => {
 					const scope = await browserScope(things, session, conversation, ctx);
 					const config = kernel.config(scope.project);
-					if (!scope.main || changing || config.kind !== "kernel")
-						throw invalid("args", "Open the browser in the main Kernel conversation.");
+					if (!scope.main || changing) throw invalid("args", "Open the browser in the main Kernel conversation.");
+					if (config.kind !== "kernel" || !kernel.authorized(scope.project)) return "setup_required";
 					try {
 						await browsers.open(session, scope, config, kernel.client(scope.project));
-						return null;
+						return "opened";
 					} catch (error) {
 						kernelError(error);
 					}

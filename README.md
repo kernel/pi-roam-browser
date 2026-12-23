@@ -23,6 +23,10 @@ Open a session with a working folder on **This device**. Click **+** next to **C
 
 ## Run the browser on Kernel
 
+You can start a chat with “Open a Kernel browser.” If this project already uses Kernel, Pi opens it directly. Otherwise Pi shows the owner the Kernel settings. Select the vaults you need, choose **Save and open**, then tell Pi to continue. A session outside a project keeps its own settings; to reuse the same configuration across chats, start them in the same project.
+
+To set it up manually:
+
 1. Connect from the setup screen or open **Browser settings** → **Kernel** → **Connect Kernel**. The Pi owner signs in once for this Pi. Select the Kernel project and approve the permissions on the consent page. Use HTTPS or localhost to open Pi.
 2. Pick a profile or choose **New profile**. Changes to the selected profile are always saved on close. No profile means the next browser starts fresh. Choose Automatic, Direct or a saved proxy and check the vaults this project may use.
 3. **Save changes**, then **Open Kernel browser** or ask the main agent to open it. Saving replaces the browser configuration for the Pi project (or this session outside a project). It closes the project's open browsers. The local Chromium install is not needed.

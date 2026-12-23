@@ -310,6 +310,28 @@ document.addEventListener("selectionchange", report);
 	}
 });
 
+it("a first-message Kernel request opens setup instead of launching a local browser", async (t) => {
+	const server = await testServer({ ...localServer, plugins: [await pluginRoot(t), TEST_MODEL_PROVIDER] }, context);
+	t.after(() => server.close(context));
+	const origin = `http://127.0.0.1:${server.port}`;
+	const { token, path } = await session(server, "about:blank", [
+		callAnswer("codemode", { code: `return await tools.rolandkakonyi__browser__kernel__open({})` }),
+		"Choose your vaults in Browser settings.",
+	]);
+	await using browser = await chromium.launch({ channel: "chromium" });
+	const page = await browser.newPage({
+		viewport: { width: 1500, height: 900 },
+		storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: SIGN_IN_STORAGE, value: token }] }] },
+	});
+	page.setDefaultTimeout(6000);
+	await page.goto(origin + path);
+	await ask(page, "Open a Kernel browser", "Choose your vaults in Browser settings.");
+	await page.getByRole("button", { name: "Connect Kernel", exact: true }).waitFor();
+	assert.equal(await page.getByRole("application", { name: "Interactive browser" }).count(), 0);
+	assert.deepEqual(server.errors, []);
+	assert.deepEqual(server.pageErrors, []);
+});
+
 it("connects without local Chromium, refreshes and hands off 1Password access in chat", async (t) => {
 	const server = await testServer({ ...localServer, plugins: [await pluginRoot(t), TEST_MODEL_PROVIDER] }, context);
 	t.after(() => server.close(context));
@@ -319,6 +341,8 @@ it("connects without local Chromium, refreshes and hands off 1Password access in
 			code: `return await tools.rolandkakonyi__browser__kernel__invoke_vault_operation({vault_id:"test-id",key:"login",operation:{type:"${type}"}})`,
 		});
 	const { token, path } = await session(server, "about:blank", [
+		callAnswer("codemode", { code: `return await tools.rolandkakonyi__browser__kernel__open({})` }),
+		"Select a vault to continue.",
 		request("1pw_create_access_request"),
 		request("1pw_access_request_status"),
 		"Please review the 1Password request in chat.",
@@ -404,11 +428,12 @@ it("connects without local Chromium, refreshes and hands off 1Password access in
 	await page.getByRole("button", { name: "Connect your KERNEL account ☁️" }).click();
 	await page.getByRole("checkbox", { name: "Test vaults" }).waitFor();
 	await page.getByRole("button", { name: "Cancel", exact: true }).click();
-	await page.getByRole("button", { name: "Use KERNEL ☁️" }).click();
+	await page.getByRole("button", { name: "Use KERNEL ☁️" }).waitFor();
+	await page.getByRole("button", { name: "Close Browser", exact: true }).click();
+	await ask(page, "Open a Kernel browser with my vault", "Select a vault to continue.");
 	await page.getByRole("checkbox", { name: "Test vaults" }).check();
 	await page.getByLabel("Profile", { exact: true }).selectOption("test-id");
-	await page.getByRole("button", { name: "Save changes" }).click();
-	await page.getByRole("button", { name: "Open Kernel browser" }).click();
+	await page.getByRole("button", { name: "Save and open" }).click();
 	await page.getByRole("button", { name: "Close browser", exact: true }).waitFor();
 	await ask(page, "Request access", "Please review the 1Password request in chat.");
 

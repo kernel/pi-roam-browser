@@ -45,6 +45,7 @@ export const BROWSER_SWITCHES = [
 export const BrowserToolsKind = browserPlugin.thing("tools", toolSwitches(BROWSER_SWITCHES, "Browser tools"));
 
 export const KernelToolsKind = browserPlugin.thing("kernel", toolSwitches(KERNEL_SWITCHES, "Kernel browser tools"));
+export const kernelSetup = "kernel-setup";
 export const approvalPath = browserPlugin.route("onepassword");
 export const approvalPrefix = "onepassword://grant-brokered-access?access_request_reference=";
 export type ApprovalData = { id: string };
@@ -61,7 +62,7 @@ export const Browser = browserPlugin.remote("browser", {
 			obj({ reply: str(), approval: opt(str()) }),
 		),
 		approval: method(obj({ conversation: ConversationKey, id: str() }), union([str(), nul()])),
-		start: method(obj({ conversation: ConversationKey })),
+		start: method(obj({ conversation: ConversationKey }), oneOf("opened", "setup_required")),
 		stop: method(obj({ conversation: ConversationKey, key: str() })),
 		configure: method(obj({ conversation: ConversationKey, command: Configure }), union([Settings, nul()])),
 		/** Answers the `Reply` as JSON, and its state's frame beside it: bytes cross a link as they are, never as base64. */

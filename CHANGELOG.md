@@ -8,6 +8,8 @@
 
 ### Changed
 
+- Ask the main agent to open a Kernel browser from the first message, even when the project still uses local Chromium. Only the owner can enable Kernel or attach vaults.
+
 - When Chromium is missing, the Browser pane offers cloud and local setup as equal choices. Connecting to Kernel opens the project settings directly.
 
 - Everyone who may message a session (Participant and above) can use its browser, not only the owner of a session shared with nobody.
