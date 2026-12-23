@@ -75,9 +75,9 @@ export function selection(prefs: PreferencesData, project: string, { owner, made
 	return config && { owner, config, authorized: true };
 }
 
-function isDefault(prefs: PreferencesData, owner: PersonId, config?: Config) {
+function isDefault(prefs: PreferencesData, owner?: PersonId, config?: Config) {
 	const latest = prefs.defaults.at(-1);
-	return config?.kind === "kernel" && latest?.owner === owner && isDeepStrictEqual(config, latest.config);
+	return !!owner && config?.kind === "kernel" && latest?.owner === owner && isDeepStrictEqual(config, latest.config);
 }
 
 async function options(items: AsyncIterable<{ id?: string; name?: string | null }>) {
@@ -164,7 +164,7 @@ export function account(
 				if (audience.owner && next.kind === "kernel") {
 					if (setDefault && !isDefault(draft, audience.owner, next))
 						draft.defaults.push({ owner: audience.owner, after: epochNow(), config: next });
-					else if (command.useAsDefault === false && isDefault(draft, audience.owner, old?.config))
+					else if (command.useAsDefault === false && isDefault(draft, old?.owner, old?.config))
 						draft.defaults.push({ owner: audience.owner, after: epochNow() });
 				}
 				draft.projects = draft.projects.filter((row) => row.project !== project);
@@ -192,7 +192,7 @@ export function account(
 		const connection = prefs.value.connection;
 		if (connection) result.account = `${connection.org} · ${connection.projects.join(", ") || "Default project"}`;
 		const saved = selection(prefs.value, project, audience);
-		if (audience.owner) result.useAsDefault = isDefault(prefs.value, audience.owner, saved?.config);
+		if (audience.owner) result.useAsDefault = isDefault(prefs.value, saved?.owner, saved?.config);
 		return { ...result, config: saved?.config ?? { kind: "local" } };
 	}
 	return { client, registration, configure, prefs };
