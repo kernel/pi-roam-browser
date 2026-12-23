@@ -433,6 +433,7 @@ it("connects without local Chromium, refreshes and hands off 1Password access in
 	await ask(page, "Open a Kernel browser with my vault", "Select a vault to continue.");
 	await page.getByRole("checkbox", { name: "Test vaults" }).check();
 	await page.getByLabel("Profile", { exact: true }).selectOption("test-id");
+	await page.getByRole("checkbox", { name: "Use as default for new sessions" }).check();
 	await page.getByRole("button", { name: "Save and open" }).click();
 	await page.getByRole("button", { name: "Close browser", exact: true }).waitFor();
 	await ask(page, "Request access", "Please review the 1Password request in chat.");

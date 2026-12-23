@@ -8,9 +8,11 @@ import {
 	Server,
 	SessionId,
 	str,
+	ThingId,
 	union,
 	unknown,
 	WorkspaceId,
+	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { KERNEL_SWITCHES } from "./kernel-tools.ts";
@@ -54,8 +56,8 @@ export const Browser = browserPlugin.remote("browser", {
 	version: 1,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
-	admission: obj({ parent: WorkspaceId }),
-	state: { mode: str(), notice: str() },
+	admission: obj({ parent: WorkspaceId, agentThing: ThingId }),
+	state: { mode: whileFollowed(str()), notice: str() },
 	methods: {
 		invoke: method(
 			obj({ conversation: ConversationKey, key: str(), name: oneOf(...KERNEL_SWITCHES), args: unknown() }),

@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Use as default for new sessions** remembers the selected Kernel profile, proxy and vaults for new personal chats. Shared chats require explicit configuration.
+
 - Run a project's browser on Kernel instead of this device. Connect with OAuth, select or create profiles and vaults, and choose a proxy in the Browser pane. The main agent gets Kernel's browser REPL, vaults, tasks and reports during the session.
 
 ### Changed

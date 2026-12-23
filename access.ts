@@ -4,6 +4,7 @@ import {
 	type PiRoamPrincipal,
 	type Reference,
 	type SessionId,
+	type ShareRow,
 	until,
 	Workspace,
 } from "@earendil-works/pi-roam/v1";
@@ -75,4 +76,20 @@ export async function browserScope(
 		files: principal.kind === "worker" || machine.ticks.includes("use"),
 		install: principal.kind === "person" && principal.person === owner,
 	};
+}
+
+// The Private switch only stops inherited grants. Direct grants, groups and admins can still have access.
+export function soleOwner(session: SessionId, workspace: readonly ShareRow[], agent: readonly ShareRow[]) {
+	const owner = workspace.find((row) => row.owner)?.party;
+	if (owner?.kind !== "person") return null;
+	for (const rows of [workspace, agent]) {
+		let found = false;
+		for (const { party, owner: isOwner } of rows) {
+			if (party.kind === "agent" && party.session === session) continue;
+			if (party.kind !== "person" || !isOwner || party.person !== owner.person) return null;
+			found = true;
+		}
+		if (!found) return null;
+	}
+	return owner.person;
 }

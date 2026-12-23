@@ -3,14 +3,26 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BACKGROUND_CONTEXT as context, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
+import {
+	type Ctx,
+	BACKGROUND_CONTEXT as context,
+	type PersonId,
+	type PiRoamPrincipal,
+	type Reference,
+	sessionOf,
+	until,
+	Workspace,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import { flowOf } from "@earendil-works/pi-roam/v1/auth";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	ROOT_CONVERSATION as conversation,
 	owner,
+	person,
 	TEST_MODEL_PROVIDER,
 	testHarness,
 	testServer,
@@ -20,7 +32,28 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { chromium } from "playwright";
 import { Browser, BrowserToolsKind } from "../contract.ts";
 import { vaultReply } from "../kernel-api.ts";
+import type { Remote } from "../settings.ts";
 import { localServer, pluginRoot } from "./plugin-root.ts";
+
+async function connect(browser: Reference<typeof Browser>, person: PersonId, ctx: Ctx<PiRoamPrincipal>) {
+	const signIns = await ctx.get(CredentialSignIns, { person });
+	const attempt = await signIns.hold(
+		{
+			flow: flowOf(BrowserToolsKind),
+			credential: {
+				org: "org",
+				projects: [],
+				client: "test",
+				access: "synthetic",
+				refresh: "test",
+				expiresAt: Date.now() / 1000 + 3600,
+				scopes: ["browsers:use", "browsers:create", "browsers:delete"],
+			},
+		},
+		ctx,
+	);
+	await browser.configure({ conversation, command: { action: "connect", attempt } }, ctx);
+}
 
 test("sign-in changes the main agent toolset live and pins calls to its browser", async (t) => {
 	const dir = await mkdtemp(join(tmpdir(), "pi-kernel-"));
@@ -100,27 +133,15 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 	await server.host.root(
 		async (ctx) => {
 			const browser = await ctx.get(Browser, { session: h.session });
-			const signIns = await ctx.get(CredentialSignIns, { person: user.person });
-			const attempt = await signIns.hold(
-				{
-					flow: flowOf(BrowserToolsKind),
-					credential: {
-						org: "org",
-						projects: [],
-						client: "test",
-						access: "synthetic",
-						refresh: "test",
-						expiresAt: Date.now() / 1000 + 3600,
-						scopes: ["browsers:use", "browsers:create", "browsers:delete"],
-					},
-				},
-				ctx,
-			);
-			await browser.configure({ conversation, command: { action: "connect", attempt } }, ctx);
+			await connect(browser, user.person, ctx);
 			await browser.configure(
 				{
 					conversation,
-					command: { action: "save", config: { kind: "kernel", vaults: ["shop"], proxy: { mode: "direct" } } },
+					command: {
+						action: "save",
+						useAsDefault: true,
+						config: { kind: "kernel", vaults: ["shop"], proxy: { mode: "direct" } },
+					},
 				},
 				ctx,
 			);
@@ -146,7 +167,7 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 	await server.host.root(
 		async (ctx) => {
 			const browser = await ctx.get(Browser, { session: h.session });
-			const key = browser.mode.value;
+			const key = await until(browser.mode, (m) => m !== "local" && m !== "kernel", within("active", ctx));
 			const settings = await browser.configure({ conversation, command: { action: "read" } }, ctx);
 			assert.deepEqual(settings?.links, [{ label: "link_oauth", url: "https://example.org/private" }]);
 			const approval = await server.host.root(
@@ -177,6 +198,10 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 				context,
 				{ principal: { kind: "worker", session: h.session } },
 			);
+			await person(server, { name: "Participant", in: [h.session], role: "participant" }, context);
+			await until(browser.mode, (m) => m === "local", within("shared", ctx));
+			await assert.rejects(browser.run({ conversation, key, command: { action: "state" } }, ctx));
+			assert.equal(await browser.start({ conversation }, ctx), "setup_required");
 			await browser.configure({ conversation, command: { action: "disconnect" } }, ctx);
 			const things = await ctx.get(Things, {});
 			const pi = await things.pi({}, ctx);
@@ -195,7 +220,7 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 			await move.moveWorkspace({ workspace: h.workspace, to: project.workspace }, ctx);
 			const moved = await browser.configure({ conversation, command: { action: "read" } }, ctx);
 			assert.equal(moved?.config.kind, "local");
-			assert.equal(browser.mode.value, "local");
+			await until(browser.mode, (m) => m === "local", within("local", ctx));
 		},
 		context,
 		{ principal: user },
@@ -226,4 +251,92 @@ test("1Password approvals stay out of the browser pane and agent output, includi
 		assert.doesNotMatch(result.reply, /test_approval|onepassword:|access_request_reference/);
 		assert.match(result.reply, /Poll for the decision/);
 	}
+});
+
+test("personal defaults apply only to new solo sessions without an override", async (t) => {
+	const root = await pluginRoot(t);
+	const server = await testServer({ ...localServer, plugins: [root, TEST_MODEL_PROVIDER] }, context);
+	t.after(() => server.close(context));
+	const user = await owner(server, context);
+	const h = await testHarness(server, { plugins: [root] }, context);
+	t.after(() => h.close(context));
+	await server.host.root(
+		async (ctx) => {
+			const browser = await ctx.get(Browser, { session: h.session });
+			await connect(browser, user.person, ctx);
+
+			const things = await ctx.get(Things, {});
+			const pi = await things.pi({}, ctx);
+			const by = { kind: "person", person: user.person } as const;
+			const project = await makeWorkspace(
+				things,
+				Project,
+				{ workspace: pi, name: "Project", input: { folder: server.home }, by },
+				ctx,
+			);
+			async function chat(workspace = pi) {
+				const made = await makeWorkspace(
+					things,
+					SessionWorkspace,
+					{ workspace, name: "Chat", input: { shared: false }, by },
+					ctx,
+				);
+				const session = sessionOf(made.workspace);
+				const ref = await ctx.get(Browser, { session });
+				return { session, ref, read: () => ref.configure({ conversation, command: { action: "read" } }, ctx) };
+			}
+			const existing = await chat();
+			assert.equal((await existing.read())?.useAsDefault, false);
+			const custom = await chat(project.workspace);
+			await custom.ref.configure({ conversation, command: { action: "save", config: { kind: "local" } } }, ctx);
+			const config: Remote = {
+				kind: "kernel",
+				profile: "demo",
+				proxy: { id: "proxy" },
+				vaults: ["first", "second"],
+			};
+			const save = (useAsDefault: boolean) =>
+				browser.configure(
+					{
+						conversation,
+						command: { action: "save", config, useAsDefault },
+					},
+					ctx,
+				);
+			assert.equal((await save(true))?.useAsDefault, true);
+			assert.deepEqual((await existing.read())?.config, { kind: "local" });
+			assert.deepEqual((await (await chat(project.workspace)).read())?.config, { kind: "local" });
+			const solo = await chat();
+			assert.deepEqual((await solo.read())?.config, config);
+			assert.equal((await solo.read())?.useAsDefault, true);
+			await until(solo.ref.mode, (m) => m === "kernel", within("inherits", ctx));
+			await person(server, { name: "Reader", in: [solo.session], role: "viewer" }, context);
+			await until(solo.ref.mode, (m) => m === "local", within("sharing", ctx));
+			assert.deepEqual((await solo.read())?.config, { kind: "local" });
+			assert.equal((await solo.read())?.useAsDefault, undefined);
+			assert.equal(await solo.ref.start({ conversation }, ctx), "setup_required");
+			await assert.rejects(
+				solo.ref.configure(
+					{ conversation, command: { action: "save", config: { ...config, vaults: [] }, useAsDefault: true } },
+					ctx,
+				),
+			);
+			const shared = await solo.ref.configure(
+				{
+					conversation,
+					command: { action: "save", config: { kind: "kernel", vaults: [], proxy: { mode: "direct" } } },
+				},
+				ctx,
+			);
+			assert.deepEqual(shared?.config, { kind: "kernel", vaults: [], proxy: { mode: "direct" } });
+			assert.deepEqual((await (await chat()).read())?.config, config);
+			await save(false);
+			assert.deepEqual((await (await chat()).read())?.config, { kind: "local" });
+			await save(true);
+			await browser.configure({ conversation, command: { action: "disconnect" } }, ctx);
+			assert.deepEqual((await (await chat()).read())?.config, { kind: "local" });
+		},
+		context,
+		{ principal: user },
+	);
 });

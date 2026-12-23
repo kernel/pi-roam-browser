@@ -6,34 +6,40 @@ import {
 	deny,
 	invalid,
 	isChordError,
+	NO_THING,
+	RolePlaces,
+	ShareList,
 	Workspace,
 	type Writable,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import {
+	callerKey,
 	callerOfPrincipal,
 	givesTo,
 	Http,
 	OneThing,
 	ServerRuntime,
+	SessionAccess,
 	Things,
 	WorkspaceKindOf,
 } from "@earendil-works/pi-roam/v1/server";
 import { CredentialFlows } from "@earendil-works/pi-roam/v1/server/auth";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { APIError } from "@onkernel/sdk";
 import { chromium } from "playwright";
-import { browserScope } from "./access.ts";
-import { account, Preferences } from "./account.ts";
+import { browserScope, soleOwner } from "./access.ts";
+import { account, Preferences, selection } from "./account.ts";
 import { approvalPage } from "./approval-page.ts";
 import { approvalPath, BROWSER_SWITCHES, Browser, BrowserToolsKind, KernelToolsKind } from "./contract.ts";
 import { BrowserEngine, localBrowser } from "./engine.ts";
 import { Installer } from "./installer.ts";
 import { checkedCall, execute, vaultReply } from "./kernel-api.ts";
 import { kernelFlow } from "./kernel-auth.ts";
-import { KernelBrowsers } from "./kernel-browser.ts";
+import { KernelBrowsers, type LiveBrowsers } from "./kernel-browser.ts";
 import { KERNEL_SWITCHES } from "./kernel-tools.ts";
 import { messages } from "./messages.ts";
 import { browserPlugin } from "./plugin.ts";
@@ -66,14 +72,14 @@ export default defineFacet((host) => {
 	// The engine belongs to this facet, not the page's transient remote hold.
 	const installer = new Installer();
 	let notices: Writable<Record<string, string>>;
-	let live: Writable<Record<string, string>>;
+	let live: Writable<LiveBrowsers>;
 	let browsers: KernelBrowsers;
 	let changing = false;
 	let kernel: ReturnType<typeof account>;
 	let engine: BrowserEngine | undefined;
 	contribute(host, browserPlugin.id("runtime"), (self) => {
 		const runtime = self.registry(ServerRuntime);
-		live = self.writable<Record<string, string>>({});
+		live = self.writable<LiveBrowsers>({});
 		browsers = new KernelBrowsers(live);
 		notices = self.writable<Record<string, string>>({});
 		kernel = account(
@@ -98,15 +104,33 @@ export default defineFacet((host) => {
 	});
 	host.serve(
 		Browser,
-		({ session }, _principal, { parent }, self) => {
+		({ session }, _principal, { parent, agentThing }, self) => {
 			const things = self.get(Things, {});
 			const parentKind = self.get(WorkspaceKindOf, { workspace: parent }).kind;
+			const workspace = self.get(ShareList, { workspace: session, thing: NO_THING }).list;
+			const agent = self.get(ShareList, { workspace: session, thing: agentThing }).list;
+			const places = self.get(RolePlaces, {
+				under: session,
+				kind: SessionWorkspace.name,
+				containers: false,
+				makes: "",
+				activity: true,
+			}).list;
+			const audience = self.derive([workspace, agent, places], ([here, onAgent, list]) => ({
+				owner: soleOwner(session, here.rows, onAgent.rows),
+				madeAt: list.rows.find((row) => row.workspace === session)?.activity?.madeAt ?? null,
+			}));
+			self.on(audience, ({ value }) => browsers.checkSharing(session, value.owner));
+			const current = self.derive([parentKind, kernel.prefs, live, audience], ([kind, prefs, active, who]) => {
+				const project = kind === Project.name ? parent : session;
+				// A running browser keeps its launch bindings, even if another chat edits the default.
+				const opened = active[`${project}:${session}`];
+				if (opened && (!opened.owner || opened.owner === who.owner)) return { ...opened, authorized: true };
+				const selected = selection(prefs.projects, project, who);
+				return selected ? { ...selected, key: "kernel" } : null;
+			});
 			return {
-				mode: self.derive([parentKind, kernel.prefs, live], ([kind, prefs, active]) => {
-					const project = kind === Project.name ? parent : session;
-					if (!prefs.projects.some((p) => p.project === project)) return "local";
-					return active[`${project}:${session}`] ?? "kernel";
-				}),
+				mode: self.derive([current], ([value]) => (value?.config.kind === "kernel" ? value.key : "local")),
 				notice: self.derive([notices], ([values]) => values[session] ?? ""),
 				approval: async ({ conversation, id }, ctx) => {
 					const scope = await browserScope(things, session, conversation, ctx);
@@ -117,24 +141,24 @@ export default defineFacet((host) => {
 				},
 				invoke: async ({ conversation, key, name, args }, ctx) => {
 					const scope = await browserScope(things, session, conversation, ctx);
-					const config = kernel.config(scope.project);
-					if (changing || !scope.agent || !scope.main || config.kind !== "kernel")
+					const saved = current.value;
+					if (changing || !scope.agent || !scope.main || saved?.config.kind !== "kernel" || saved.key !== key)
 						throw invalid("args", "Kernel tools require the main agent.");
 					const active = browsers.get(session, scope);
 					const id = active.browserId;
 					if (!id || key !== active.key) throw invalid("args", "This browser is no longer active.");
 					const call = checkedCall(name, args);
-					const target = { id, vaults: config.vaults, tasks: browsers.tasks(session, scope) };
+					const target = { id, vaults: saved.config.vaults, tasks: browsers.tasks(session, scope) };
 					try {
 						const { result } = await active.pages.run(scope, {
 							action: "kernel",
 							execute: async (signal) => {
-								const value = await execute(kernel.client(scope.project), target, call, signal);
+								const value = await execute(kernel.client(), target, call, signal);
 								if (name === "repl") await active.pages.followVisibleTab(scope.conversation);
 								return value;
 							},
 						});
-						if (active.closing) throw invalid("args", "Browser closed.");
+						if (active.closing || current.value?.key !== key) throw invalid("args", "Browser closed.");
 						if (!name.includes("vault")) return { reply: JSON.stringify(result ?? null) };
 						const links: { label: string; url: string }[] = [];
 						const { reply, reference } = vaultReply(result, (label, url) => links.push({ label, url }));
@@ -157,11 +181,12 @@ export default defineFacet((host) => {
 				},
 				start: async ({ conversation }, ctx) => {
 					const scope = await browserScope(things, session, conversation, ctx);
-					const config = kernel.config(scope.project);
+					const saved = current.value;
+					const config = saved?.config;
 					if (!scope.main || changing) throw invalid("args", "Open the browser in the main Kernel conversation.");
-					if (config.kind !== "kernel" || !kernel.authorized(scope.project)) return "setup_required";
+					if (config?.kind !== "kernel" || !saved?.authorized) return "setup_required";
 					try {
-						await browsers.open(session, scope, config, kernel.client(scope.project));
+						await browsers.open(session, scope, config, kernel.client(), saved.owner);
 						return "opened";
 					} catch (error) {
 						kernelError(error);
@@ -191,8 +216,11 @@ export default defineFacet((host) => {
 							await browsers.close(scope.project);
 							await engine?.release(scope.project);
 						}
-						const result = await kernel.configure(scope.project, command, ctx);
-						if (command.action === "read" && scope.main) result.links = browsers.links(session, scope);
+						const result = await kernel.configure(scope.project, audience.value, command, ctx);
+						if (command.action === "read" && scope.main) {
+							result.links = browsers.links(session, scope);
+							if (current.value) result.config = current.value.config;
+						}
 						return result;
 					} catch (error) {
 						kernelError(error);
@@ -203,13 +231,15 @@ export default defineFacet((host) => {
 				run: async ({ conversation, command, key }, ctx) => {
 					const scope = await browserScope(things, session, conversation, ctx);
 					if (!engine || changing) throw invalid("args", "Browser is not ready");
-					if (kernel.config(scope.project).kind === "kernel") {
+					if (current.value?.config.kind === "kernel") {
 						if (!scope.main || scope.agent || ["upload", "download", "install"].includes(command.action))
 							throw invalid("args", "Unavailable in a Kernel browser.");
 						const active = browsers.get(session, scope);
 						if (active.key !== key) throw invalid("args", "This browser is no longer active.");
 						try {
-							return answer(await active.pages.run(scope, command));
+							const reply = await active.pages.run(scope, command);
+							if (active.closing || current.value?.key !== key) throw invalid("args", "Browser closed.");
+							return answer(reply);
 						} catch (error) {
 							kernelError(error);
 						}
@@ -238,8 +268,11 @@ export default defineFacet((host) => {
 			admit: ({ session }, principal, self) => {
 				const answers = givesTo(self, session, callerOfPrincipal(principal));
 				const place = self.get(Workspace, { workspace: session });
-				return self.derive([answers, place.info], ([given, info]) =>
-					Object.hasOwn(given, session) && info.present && info.parent ? allow({ parent: info.parent }) : absent,
+				const access = self.get(SessionAccess, { session, callerKey: callerKey(principal) }).answer;
+				return self.derive([answers, place.info, access], ([given, info, agent]) =>
+					Object.hasOwn(given, session) && info.present && info.parent && agent
+						? allow({ parent: info.parent, agentThing: agent.agentThing })
+						: absent,
 				);
 			},
 		},

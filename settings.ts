@@ -1,4 +1,4 @@
-import { arr, lit, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
+import { arr, bool, lit, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
 import { AttemptId } from "@earendil-works/pi-roam/v1/auth";
 
 export const Remote = obj({
@@ -15,7 +15,7 @@ export const Configure = union([
 	obj({ action: lit("resources") }),
 	obj({ action: lit("connect"), attempt: AttemptId }),
 	obj({ action: lit("disconnect") }),
-	obj({ action: lit("save"), config: Config }),
+	obj({ action: lit("save"), config: Config, useAsDefault: opt(bool()) }),
 	obj({
 		action: lit("create"),
 		resource: oneOf("profile", "vault"),
@@ -26,6 +26,7 @@ export type Configure = Static<typeof Configure>;
 const Resource = obj({ id: str(), name: str() });
 export const Settings = obj({
 	config: Config,
+	useAsDefault: opt(bool()),
 	links: opt(arr(obj({ label: str(), url: str() }))),
 	account: opt(str()),
 	created: opt(Resource),

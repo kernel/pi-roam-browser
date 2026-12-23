@@ -23,15 +23,18 @@ Open a session with a working folder on **This device**. Click **+** next to **C
 
 ## Run the browser on Kernel
 
-You can start a chat with “Open a Kernel browser.” If this project already uses Kernel, Pi opens it directly. Otherwise Pi shows the owner the Kernel settings. Select the vaults you need, choose **Save and open**, then tell Pi to continue. A session outside a project keeps its own settings; to reuse the same configuration across chats, start them in the same project.
+You can start a chat with “Open a Kernel browser.” If this project already uses Kernel, Pi opens it directly. Otherwise Pi shows the owner the Kernel settings. Select the vaults you need, choose **Save and open**, then tell Pi to continue. By default, settings belong to the Pi project or, outside a project, to that chat.
 
 To set it up manually:
 
 1. Connect from the setup screen or open **Browser settings** → **Kernel** → **Connect Kernel**. The Pi owner signs in once for this Pi. Select the Kernel project and approve the permissions on the consent page. Use HTTPS or localhost to open Pi.
 2. Pick a profile or choose **New profile**. Changes to the selected profile are always saved on close. No profile means the next browser starts fresh. Choose Automatic, Direct or a saved proxy and check the vaults this project may use.
-3. **Save changes**, then **Open Kernel browser** or ask the main agent to open it. Saving replaces the browser configuration for the Pi project (or this session outside a project). It closes the project's open browsers. The local Chromium install is not needed.
+3. To reuse these selections, check **Use as default for new sessions**. This is opt-in and only available when you’re the only person with access. New personal sessions inherit your profile, proxy and vaults unless their project has its own settings. Uncheck it and save to stop using the default.
+4. **Save changes**, then **Open Kernel browser** or ask the main agent to open it. Saving replaces the browser configuration for the Pi project (or this session outside a project). It closes the project's open browsers. The local Chromium install is not needed.
 
 Kernel runs a headful browser with automatic challenge handling. `localhost` is inside that browser's environment, not the Pi server. The pane streams the same page the agent operates. Local file transfer is unavailable. Use **Close browser** to release the session and save its profile; the pane alone does not keep it alive after 30 minutes of inactivity. A second session on this Pi cannot write the same profile at the same time. **Disconnect** closes all Kernel browsers on this Pi and forgets the OAuth credential. It does not switch projects back to local browsing.
+
+**Personal defaults are not shared.** Giving another person, group or agent outside the session access stops the personal browser. Configure shared access separately.
 
 **Share only with trusted participants.** Anyone with access to this Pi Roam session may access the browser's signed-in sites and use credentials from the selected vaults and profile. Selected vaults allow item changes, deletion, wallet and payment operations, subject to the permissions you grant. Use a dedicated vault. The owner opens hosted collection and payment links in the pane. Pausing prevents new agent calls and withholds pending results, but does not stop code already running in the browser.
 

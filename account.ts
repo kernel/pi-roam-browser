@@ -3,12 +3,16 @@ import {
 	BACKGROUND_CONTEXT,
 	bool,
 	type Ctx,
+	EpochMs,
+	epochNow,
 	type HandleOf,
 	invalid,
 	obj,
 	opt,
+	PersonId,
 	type PiRoamPrincipal,
 	type Reference,
+	type Static,
 	str,
 	type ThingId,
 	until,
@@ -22,20 +26,43 @@ import type { Kernel } from "@onkernel/sdk";
 import { BrowserToolsKind } from "./contract.ts";
 import { type Credential, credentialStore, kernelClient, register } from "./kernel-auth.ts";
 import { browserPlugin } from "./plugin.ts";
-import { type Config, type Configure, Remote, type Settings } from "./settings.ts";
+import { Config, type Configure, type Settings } from "./settings.ts";
 
 const Connection = obj({ token: str(), thing: str<ThingId>(), org: str(), projects: arr(str()), scopes: arr(str()) });
+const Saved = obj({
+	project: str(),
+	config: Config,
+	authorized: bool(),
+	owner: opt(PersonId),
+	defaultAfter: opt(EpochMs),
+});
+const PreferencesSchema = obj({
+	clients: arr(obj({ redirect: str(), id: str() })),
+	connection: opt(Connection),
+	projects: arr(Saved),
+});
 export const Preferences = browserPlugin.document("kernel", {
-	version: 1,
+	version: 2,
 	persist: true,
 	checkpointWhen: () => true,
-	schema: obj({
-		clients: arr(obj({ redirect: str(), id: str() })),
-		connection: opt(Connection),
-		projects: arr(obj({ project: str(), config: Remote, authorized: bool() })),
-	}),
+	schema: PreferencesSchema,
 	initial: () => ({ clients: [], projects: [] }),
+	// Existing rows are explicit project grants. None becomes a personal default on upgrade.
+	migrate: (old) => old as Static<typeof PreferencesSchema>,
 });
+
+type Audience = { owner: PersonId | null; madeAt: EpochMs | null };
+type Selection = Static<typeof Saved>;
+export function selection(
+	rows: readonly Selection[],
+	project: string,
+	{ owner, madeAt }: Audience,
+): Selection | undefined {
+	const direct = rows.find((row) => row.project === project);
+	if (direct) return !direct.owner || direct.owner === owner ? direct : undefined;
+	if (!owner || !madeAt) return undefined;
+	return rows.find((row) => row.owner === owner && row.defaultAfter !== undefined && madeAt > row.defaultAfter);
+}
 
 async function options(items: AsyncIterable<{ id?: string; name?: string | null }>) {
 	const result = [];
@@ -49,19 +76,11 @@ export function account(
 	seed: Reference<typeof OneThing>,
 ) {
 	let sdk: Kernel | undefined;
-	function authorized(project: string) {
-		return prefs.value.projects.some((p) => p.project === project && p.authorized);
-	}
-	function client(project?: string) {
+	function client() {
 		const connection = prefs.value.connection;
 		if (!connection) throw invalid("args", "Connect Kernel in Browser settings.");
-		if (project && !authorized(project))
-			throw invalid("args", "Save your project settings to use this Kernel connection.");
 		sdk ??= kernelClient(credentialStore(secrets, connection.thing, connection.token));
 		return sdk;
-	}
-	function config(project: string): Config {
-		return prefs.value.projects.find((row) => row.project === project)?.config ?? { kind: "local" };
 	}
 	async function registration(redirect: string, signal: AbortSignal) {
 		const existing = prefs.value.clients.find((row) => row.redirect === redirect);
@@ -75,7 +94,12 @@ export function account(
 		);
 		return id;
 	}
-	async function configure(project: string, command: Configure, ctx: Ctx<PiRoamPrincipal>): Promise<Settings> {
+	async function configure(
+		project: string,
+		audience: Audience,
+		command: Configure,
+		ctx: Ctx<PiRoamPrincipal>,
+	): Promise<Settings> {
 		const current = prefs.value.connection;
 		const result: Omit<Settings, "config"> = {};
 		if (command.action === "connect") {
@@ -105,6 +129,8 @@ export function account(
 			await prefs.change((draft) => {
 				delete draft.connection;
 				for (const row of draft.projects) {
+					delete row.defaultAfter;
+					if (row.config.kind === "local") continue;
 					row.authorized = false;
 					row.config = { kind: "kernel", vaults: [], proxy: { mode: "auto" } };
 				}
@@ -114,9 +140,26 @@ export function account(
 		} else if (command.action === "save") {
 			const next = command.config;
 			if (next.kind === "kernel" && !current) throw invalid("args", "Connect Kernel first.");
+			const setDefault = next.kind === "kernel" && command.useAsDefault === true;
+			if (setDefault && !audience.owner) throw invalid("args", "Only personal sessions can set browser defaults.");
 			await prefs.change((draft) => {
+				const old = selection(draft.projects, project, audience);
+				const owner = setDefault ? audience.owner : old?.owner;
+				const after = old?.defaultAfter;
+				if (
+					setDefault ||
+					(next.kind === "kernel" && old?.defaultAfter !== undefined && command.useAsDefault === false)
+				) {
+					for (const row of draft.projects) delete row.defaultAfter;
+				}
 				draft.projects = draft.projects.filter((row) => row.project !== project);
-				if (next.kind === "kernel") draft.projects.push({ project, config: next, authorized: true });
+				draft.projects.push({
+					project,
+					config: next,
+					authorized: next.kind === "kernel",
+					...(owner && next.kind === "kernel" ? { owner } : {}),
+					...(setDefault ? { defaultAfter: after ?? epochNow() } : {}),
+				});
 			}, ctx);
 		} else if (command.action === "create") {
 			const body = { name: command.name };
@@ -134,7 +177,9 @@ export function account(
 		}
 		const connection = prefs.value.connection;
 		if (connection) result.account = `${connection.org} · ${connection.projects.join(", ") || "Default project"}`;
-		return { ...result, config: config(project) };
+		const saved = selection(prefs.value.projects, project, audience);
+		if (audience.owner) result.useAsDefault = saved?.defaultAfter !== undefined;
+		return { ...result, config: saved?.config ?? { kind: "local" } };
 	}
-	return { client, config, authorized, registration, configure, prefs };
+	return { client, registration, configure, prefs };
 }

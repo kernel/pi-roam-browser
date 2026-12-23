@@ -43,6 +43,7 @@ export function BrowserSettings({ initial, startOnKernel, configure, close, open
 		initial.config.kind === "kernel" ? initial.config : { kind: "kernel", proxy: { mode: "auto" }, vaults: [] },
 	);
 	const [data, setData] = useState(initial);
+	const [useAsDefault, setUseAsDefault] = useState(initial.useAsDefault ?? false);
 	const [adding, setAdding] = useState<"profile" | "vault">();
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
@@ -55,7 +56,10 @@ export function BrowserSettings({ initial, startOnKernel, configure, close, open
 				if (command.config.kind === "kernel") await openAfterSave?.();
 				return close();
 			}
-			if (command.action === "disconnect") setDraft({ kind: "kernel", proxy: { mode: "auto" }, vaults: [] });
+			if (command.action === "disconnect") {
+				setUseAsDefault(false);
+				setDraft({ kind: "kernel", proxy: { mode: "auto" }, vaults: [] });
+			}
 			if (command.action === "create" && next.created) {
 				const item = next.created;
 				if (command.resource === "profile") setDraft({ ...draft, profile: item.id });
@@ -224,6 +228,22 @@ export function BrowserSettings({ initial, startOnKernel, configure, close, open
 								{create("vault")}
 							</section>
 						)}
+						{data.useAsDefault !== undefined && (
+							<section>
+								<label>
+									Use as default for new sessions
+									<input
+										type="checkbox"
+										checked={useAsDefault}
+										onChange={(e) => setUseAsDefault(e.target.checked)}
+									/>
+								</label>
+								<p>
+									Reuse this profile, proxy and vaults in new personal chats. Shared chats and existing project
+									settings are excluded.
+								</p>
+							</section>
+						)}
 						<p>
 							Anyone with access to this Pi Roam session may access the browser's signed-in sites and use
 							credentials from the selected vaults and profile.
@@ -244,7 +264,13 @@ export function BrowserSettings({ initial, startOnKernel, configure, close, open
 						type="button"
 						className={styles.primary}
 						disabled={remote && !data.account}
-						onClick={() => void apply({ action: "save", config: remote ? draft : { kind: "local" } })}
+						onClick={() =>
+							void apply({
+								action: "save",
+								config: remote ? draft : { kind: "local" },
+								useAsDefault: remote && useAsDefault,
+							})
+						}
 					>
 						{remote && openAfterSave ? "Save and open" : "Save changes"}
 					</button>

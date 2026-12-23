@@ -163,6 +163,13 @@ export default defineFacet((host, self) => {
 	contribute(host, browserPlugin.id("agent"), (part) => {
 		const { session } = part.registry(WorkerRuntime).value;
 		const browser = part.get(Browser, { session });
+		// Pin the live permissions behind mode before the harness builds its first tool list.
+		part.open(
+			(ctx) => browser.mode.watch(ctx),
+			async (watch) => {
+				await watch.stop();
+			},
+		);
 		for (const kind of [BrowserToolsKind, KernelToolsKind]) {
 			let current: string | undefined;
 			thingHarness(part, kind, (things) => {

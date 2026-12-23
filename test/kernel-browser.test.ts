@@ -5,14 +5,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Kernel } from "@onkernel/sdk";
 import { chromium } from "playwright";
-import { KernelBrowsers } from "../kernel-browser.ts";
+import { KernelBrowsers, type LiveBrowsers } from "../kernel-browser.ts";
 
 import type { Remote } from "../settings.ts";
 
 const remote: Remote = { kind: "kernel", profile: "p", proxy: { mode: "auto" }, vaults: ["v"] };
 const scope = { project: "p", conversation: "c", folder: "", agent: false };
 function sessions() {
-	let value: Record<string, string> = {};
+	let value: LiveBrowsers = {};
 	return new KernelBrowsers({
 		get value() {
 			return value;

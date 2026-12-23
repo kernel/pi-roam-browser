@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { invalid, type Writable } from "@earendil-works/pi-roam/v1";
+import { invalid, type PersonId, type Writable } from "@earendil-works/pi-roam/v1";
 import type { Kernel } from "@onkernel/sdk";
 import { type Browser, chromium } from "playwright";
 import { type BrowserSession, Project, viewport } from "./engine.ts";
@@ -16,9 +16,12 @@ export function createOptions(config: Remote): Kernel.BrowserCreateParams {
 	};
 }
 
+export type LiveBrowsers = Record<string, { key: string; config: Remote; owner?: PersonId }>;
+
 type Active = {
 	project: string;
 	profile?: string;
+	owner?: PersonId;
 	pages: Project;
 	key: string;
 	browserId?: string;
@@ -44,7 +47,7 @@ export class KernelBrowsers {
 		return active?.project === scope.project ? active.links : [];
 	}
 	private sessions = new Map<string, Active>();
-	private live: Pick<Writable<Record<string, string>>, "value" | "set">;
+	private live: Pick<Writable<LiveBrowsers>, "value" | "set">;
 	constructor(live: KernelBrowsers["live"]) {
 		this.live = live;
 	}
@@ -55,9 +58,13 @@ export class KernelBrowsers {
 		return active;
 	}
 
-	async open(session: string, scope: Scope, config: Remote, api: Kernel) {
+	async checkSharing(session: string, owner: PersonId | null) {
+		const active = this.sessions.get(session);
+		if (active?.owner && active.owner !== owner) await this.stop(session);
+	}
+	async open(session: string, scope: Scope, config: Remote, api: Kernel, owner?: PersonId) {
 		const previous = this.sessions.get(session);
-		if (previous && previous.project !== scope.project) await this.stop(session);
+		if (previous && (previous.project !== scope.project || previous.owner !== owner)) await this.stop(session);
 		const existing = this.sessions.get(session);
 		if (existing) return this.get(session, scope).pages.run(scope, { action: "tabs" });
 		if (config.profile && [...this.sessions.values()].some((value) => value.profile === config.profile))
@@ -65,6 +72,7 @@ export class KernelBrowsers {
 		const active: Active = {
 			project: scope.project,
 			profile: config.profile,
+			owner,
 			key: randomUUID(),
 			links: [],
 			approvals: new Map(),
@@ -76,7 +84,10 @@ export class KernelBrowsers {
 						(id) => {
 							active.browserId = id;
 							if (!active.closing)
-								this.live.set({ ...this.live.value, [`${scope.project}:${session}`]: active.key });
+								this.live.set({
+									...this.live.value,
+									[`${scope.project}:${session}`]: { key: active.key, config, ...(owner ? { owner } : {}) },
+								});
 						},
 						() => void this.stop(session).catch(() => {}),
 					),

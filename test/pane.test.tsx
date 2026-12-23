@@ -341,14 +341,18 @@ it("offers a one-click install then opens the first tab", async () => {
 });
 
 it("creates and selects a profile and vault inline without losing the chosen proxy", async () => {
-	const initial: Settings = { config: { kind: "local" }, account: "demo" };
+	const initial: Settings = { config: { kind: "local" }, account: "demo", useAsDefault: false };
 	let saved: Config | undefined;
+	let useAsDefault: boolean | undefined;
 	page.render(
 		<BrowserSettings
 			initial={initial}
 			close={() => {}}
 			configure={async (command) => {
-				if (command.action === "save") saved = command.config;
+				if (command.action === "save") {
+					saved = command.config;
+					useAsDefault = command.useAsDefault;
+				}
 				if (command.action === "create")
 					return { ...initial, created: { id: `${command.resource}-id`, name: command.name } };
 				return { ...initial, profiles: [], vaults: [], proxies: [{ id: "p", name: "Private" }] };
@@ -362,6 +366,10 @@ it("creates and selects a profile and vault inline without losing the chosen pro
 		await page.user.type(await page.screen.findByLabelText(`New ${name} name`), "Demo");
 		await click("Create");
 	}
+	const checkbox = await page.screen.findByRole("checkbox", { name: "Use as default for new sessions" });
+	assert.equal(checkbox.matches(":checked"), false);
+	await page.user.click(checkbox);
 	await click("Save changes");
+	assert.equal(useAsDefault, true);
 	assert.deepEqual(saved, { kind: "kernel", proxy: { id: "p" }, profile: "profile-id", vaults: ["vault-id"] });
 });
