@@ -7,6 +7,7 @@ type ScreenProps = {
 	frame: Uint8Array<ArrayBuffer>;
 	viewport: Viewport;
 	pendingSize?: React.RefObject<Viewport | undefined>;
+	remote?: boolean;
 	mode: "annotate" | "inspect" | undefined;
 	/** Whether the mouse hovers on the page: not while Pi acts there, whose own hovering it would undo. */
 	hover: boolean;
@@ -27,18 +28,31 @@ export function bounds(region: Region, viewport: Viewport) {
 	};
 }
 
-function keyCommand(event: KeyboardEvent): Command | undefined {
+function keyCommand(event: KeyboardEvent, remote = false): Command | undefined {
 	const { key, metaKey, ctrlKey, altKey, shiftKey } = event;
-	if (event.nativeEvent.isComposing || ["Shift", "Control", "Alt", "Meta", "Dead", "Process"].includes(key)) return;
+	if (
+		event.nativeEvent.isComposing ||
+		event.keyCode === 229 ||
+		["Unidentified", "Shift", "Control", "Alt", "Meta", "Dead", "Process"].includes(key)
+	)
+		return;
 	if ((metaKey || ctrlKey) && key.toLowerCase() === "v") return; // paste delivers the text
 	if (!ctrlKey && !metaKey && !altKey && [...key].length === 1) return { action: "type", text: key };
+	if (remote && metaKey && !ctrlKey && !altKey && /^[acxyz]$/i.test(key))
+		return { action: "key", key: `Control+${shiftKey ? "Shift+" : ""}${key.toLowerCase()}` };
 	const chord = [ctrlKey && "Control", metaKey && "Meta", altKey && "Alt", shiftKey && "Shift", key];
 	return { action: "key", key: chord.filter(Boolean).join("+") };
 }
 
-export function Screen({ frame, viewport, pendingSize, mode, hover, action, children }: ScreenProps) {
+export function Screen({ frame, viewport, pendingSize, remote, mode, hover, action, children }: ScreenProps) {
 	const stage = useRef<HTMLDivElement>(null);
 	const surface = useRef<HTMLDivElement>(null);
+	const keyboard = useRef<HTMLTextAreaElement>(null);
+	function insert(field: HTMLTextAreaElement) {
+		const text = field.value;
+		field.value = "";
+		if (text && !mode) action({ action: "type", text });
+	}
 	const image = useRef<HTMLImageElement>(null);
 	useLayoutEffect(() => {
 		const url = URL.createObjectURL(new Blob([frame], { type: frame[0] === 0xff ? "image/jpeg" : "image/webp" }));
@@ -63,19 +77,17 @@ export function Screen({ frame, viewport, pendingSize, mode, hover, action, chil
 	}, [pendingSize]);
 	const start = useRef<Point | null>(null);
 	const [selection, setSelection] = useState<Region>();
-	function press(
-		phase: "down" | "move" | "up" | "cancel",
-		client: Point,
-		button: "left" | "middle" | "right" = "left",
-	) {
+	function press(phase: "down" | "move" | "up" | "cancel", client: Point, button?: "left" | "middle" | "right") {
 		if (phase !== "down" && !start.current && !(hover && !mode && phase === "move")) return;
 		const at = pagePoint(client, surface.current!, viewport);
 		if (phase === "down") {
-			surface.current!.focus({ preventScroll: true });
+			// A real field receives paste and text services. Touch gestures omit the button and must not raise a keyboard.
+			const target = button && !mode ? keyboard : surface;
+			target.current!.focus({ preventScroll: true });
 			start.current = at;
 		}
 		if (!mode) {
-			action({ action: "mouse", event: phase === "cancel" ? "up" : phase, ...at, button });
+			action({ action: "mouse", event: phase === "cancel" ? "up" : phase, ...at, button: button ?? "left" });
 		} else if (phase === "cancel") {
 			setSelection(undefined);
 		} else if (mode === "inspect") {
@@ -92,7 +104,10 @@ export function Screen({ frame, viewport, pendingSize, mode, hover, action, chil
 	const { view, handlers } = useTouch({ stage, surface, viewport, picking: mode !== undefined, press, action });
 	function pointer(event: PointerEvent<HTMLDivElement>, phase: "down" | "move" | "up" | "cancel") {
 		if (event.pointerType === "touch") return; // the stage's handlers take fingers
-		if (phase === "down") event.currentTarget.setPointerCapture?.(event.pointerId);
+		if (phase === "down") {
+			event.currentTarget.setPointerCapture?.(event.pointerId);
+			event.preventDefault();
+		}
 		const button = event.button === 2 ? "right" : event.button === 1 ? "middle" : "left";
 		press(phase, { x: event.clientX, y: event.clientY }, button);
 	}
@@ -111,8 +126,7 @@ export function Screen({ frame, viewport, pendingSize, mode, hover, action, chil
 					ref={surface}
 					role="application"
 					aria-label="Interactive browser"
-					// biome-ignore lint/a11y/noNoninteractiveTabindex: the streamed remote application receives keyboard input here.
-					tabIndex={0}
+					tabIndex={-1}
 					className={styles.input}
 					data-mode={mode}
 					onPointerDown={(e) => pointer(e, "down")}
@@ -127,8 +141,8 @@ export function Screen({ frame, viewport, pendingSize, mode, hover, action, chil
 					}}
 					onKeyDown={(e) => {
 						if (mode) return;
-						if (e.key === "Escape") e.currentTarget.blur();
-						const command = keyCommand(e);
+						if (e.key === "Escape" && e.target instanceof HTMLElement) e.target.blur();
+						const command = keyCommand(e, remote);
 						if (command) {
 							e.preventDefault();
 							e.stopPropagation();
@@ -142,6 +156,19 @@ export function Screen({ frame, viewport, pendingSize, mode, hover, action, chil
 						}
 					}}
 				>
+					<textarea
+						ref={keyboard}
+						aria-label="Browser keyboard"
+						disabled={!!mode}
+						autoComplete="off"
+						autoCapitalize="off"
+						autoCorrect="off"
+						spellCheck={false}
+						onInput={(e) => {
+							if (!(e.nativeEvent as InputEvent).isComposing) insert(e.currentTarget);
+						}}
+						onCompositionEnd={(e) => insert(e.currentTarget)}
+					/>
 					<img ref={image} alt="Browser page" draggable={false} />
 				</div>
 				{selection && <div className={styles.region} style={bounds(selection, viewport)} />}

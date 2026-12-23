@@ -34,12 +34,14 @@
 		"test:e2e": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 test/e2e.ts"
 	},
 	"dependencies": {
+		"@onkernel/sdk": "0.166.0",
 		"playwright": "1.66.1"
 	},
 	"license": "MIT",
 	"chord": {
 		"external": [
-			"playwright"
+			"playwright",
+			"@onkernel/sdk"
 		]
 	}
 }

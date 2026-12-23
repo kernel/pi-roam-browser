@@ -53,6 +53,7 @@ it("lets in the session's own agent and whoever may message it, and checks that 
 	const scope = (principal: PiRoamPrincipal, at: SessionId = session, conversation = ROOT_CONVERSATION) =>
 		server.host.root((ctx) => browserScope(things, at, conversation, ctx), context, { principal });
 	const expected = {
+		main: true,
 		project: project.workspace,
 		folder: server.home,
 		conversation: `${session}:${ROOT_CONVERSATION}`,
@@ -78,7 +79,11 @@ it("lets in the session's own agent and whoever may message it, and checks that 
 		context,
 		{ principal: worker },
 	);
-	assert.deepEqual(await scope(worker, session, sub), { ...agentAccess, conversation: `${session}:${sub}` });
+	assert.deepEqual(await scope(worker, session, sub), {
+		...agentAccess,
+		main: false,
+		conversation: `${session}:${sub}`,
+	});
 	await server.host.root(
 		async (ctx) => {
 			const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: agentThing });

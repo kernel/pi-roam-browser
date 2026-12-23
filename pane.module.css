@@ -138,6 +138,36 @@
 	overflow-wrap: anywhere;
 	color: var(--muted);
 }
+.setup {
+	width: min(100%, 320px);
+}
+.setup h2 {
+	color: var(--semantic-color-text-primary);
+	font-weight: 550;
+	font-size: 1.2em;
+	margin: 0 0 20px;
+}
+.setup p {
+	margin: 7px 0 0;
+	line-height: 1.5;
+}
+.setup hr {
+	border: 0;
+	border-top: 1px solid var(--line);
+	margin: 18px 0;
+}
+.pane .setup button:is(.setupButton, [data-providers-start]) {
+	width: 100%;
+	min-height: 40px;
+	white-space: normal;
+	font-weight: 500;
+	border: 1px solid var(--line);
+	background: var(--semantic-color-background-fill-primary);
+	color: var(--semantic-color-text-on-primary-fill);
+}
+.pane .setup button:is(.setupButton, [data-providers-start]):enabled:hover {
+	opacity: 0.85;
+}
 .stage {
 	overflow: hidden;
 	touch-action: none;
@@ -153,6 +183,15 @@
 .input {
 	position: absolute;
 	inset: 0;
+}
+.input:focus-within {
+	outline: 2px solid var(--semantic-color-focus-halo);
+	outline-offset: -2px;
+}
+.input textarea {
+	position: absolute;
+	opacity: 0;
+	pointer-events: none;
 }
 .input[data-mode] {
 	cursor: crosshair;
@@ -225,4 +264,85 @@
 .error {
 	color: var(--semantic-color-text-negative);
 	overflow-wrap: anywhere;
+}
+
+.settings {
+	border: 0;
+	margin: 0 auto;
+	width: 100%;
+	max-width: 540px;
+	min-width: 0;
+	padding: 16px;
+	box-sizing: border-box;
+}
+.settings legend {
+	font-size: 1.3em;
+	font-weight: 600;
+	padding-top: 16px;
+}
+.settings section {
+	border-bottom: 1px solid var(--line);
+	padding-block: 14px;
+}
+.settings header,
+.settings label,
+.settings footer,
+.choice,
+.browserTop {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.settings header {
+	font-weight: 550;
+}
+.settings header button {
+	font-weight: 400;
+	color: var(--muted);
+}
+.settings p {
+	color: var(--muted);
+	line-height: 1.5;
+	margin: 6px 0 10px;
+}
+.settings select {
+	width: 100%;
+	padding: 8px;
+}
+.settings label {
+	padding: 4px 10px;
+	border: 1px solid var(--line);
+	border-radius: 7px;
+	margin-top: 6px;
+	cursor: pointer;
+}
+.settings input[type="checkbox"] {
+	flex: none;
+	min-width: 0;
+	width: 16px;
+	accent-color: var(--accent);
+}
+.choice {
+	background: var(--fill);
+	border-radius: 8px;
+	padding: 3px;
+}
+.choice button {
+	flex: 1;
+}
+.choice button[aria-pressed="true"] {
+	background: var(--semantic-color-background-fill-primary);
+	color: var(--semantic-color-text-on-primary-fill);
+}
+.settings footer {
+	margin-top: 16px;
+	justify-content: flex-end;
+}
+.browserTop button {
+	color: inherit;
+	border: none;
+	background: transparent;
+	padding: 6px;
+	cursor: pointer;
 }

@@ -6,14 +6,14 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
-import { BrowserEngine } from "../engine.ts";
+import { BrowserEngine, localBrowser } from "../engine.ts";
 import type { BrowserState, Command, Scope } from "../protocol.ts";
 
 async function fixture(t: TestContext, idle?: number) {
 	const root = await mkdtemp(join(tmpdir(), "pi-roam-browser-"));
 	const folder = join(root, "project");
 	await mkdir(folder);
-	const engine = new BrowserEngine(join(root, "profiles"), chromium, idle);
+	const engine = new BrowserEngine(localBrowser(join(root, "profiles"), chromium), idle);
 	const server = createServer((req, res) => {
 		if (req.url === "/file") {
 			res.writeHead(200, { "content-disposition": "attachment; filename=demo.txt" });

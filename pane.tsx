@@ -9,13 +9,18 @@ import {
 	RefreshIcon,
 	UploadFileIcon,
 } from "@earendil-works/pi-roam/v1/web";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import styles from "./pane.module.css";
 import type { Annotation, BrowserState, Command, Panel, Reply } from "./protocol.ts";
 import { bounds, Screen } from "./screen.tsx";
 import { type Run, useBrowser } from "./use-browser.ts";
 
-type BrowserProps = { run: Run; send: (annotations: Annotation[], message: string) => Promise<void> };
+type BrowserProps = {
+	kernelSetup?: ReactNode;
+	remote?: boolean;
+	run: Run;
+	send: (annotations: Annotation[], message: string) => Promise<void>;
+};
 type Note = { id: number; tab: string; annotation: Annotation };
 type Tool = "annotate" | "files" | "elements" | Panel;
 type Action = (command: Command, done?: (reply: Reply) => void) => void;
@@ -216,7 +221,7 @@ function Pin({
 	);
 }
 
-export function BrowserPane({ run, send }: BrowserProps) {
+export function BrowserPane({ run, send, remote, kernelSetup }: BrowserProps) {
 	const { pane, pendingSize, state, installation, installing, install, act, error, setError, connectionError } =
 		useBrowser(run);
 	const [tool, setTool] = useState<Tool>();
@@ -279,12 +284,24 @@ export function BrowserPane({ run, send }: BrowserProps) {
 			)}
 			{!state ? (
 				<div className={styles.empty}>
-					<ComputerIcon size={28} />
-					<span>{connectionError || installation || "Starting browser…"}</span>
-					{installation !== undefined && (
-						<button className={styles.primary} type="button" disabled={installing} onClick={install}>
-							{installing ? "Installing…" : "Install Chromium"}
-						</button>
+					{connectionError || installation === undefined ? (
+						<>
+							<ComputerIcon size={28} />
+							<span>{connectionError || "Starting browser…"}</span>
+						</>
+					) : !kernelSetup ? (
+						<span>Ask the Pi owner to connect KERNEL or install Chromium.</span>
+					) : (
+						<div className={styles.setup}>
+							<h2>Choose where to run your browser</h2>
+							{kernelSetup}
+							<p>Run in the cloud without installing Chromium.</p>
+							<hr />
+							<button className={styles.setupButton} type="button" disabled={installing} onClick={install}>
+								{installing ? "Installing…" : "Install Chromium"}
+							</button>
+							<p>{installation}</p>
+						</div>
 					)}
 				</div>
 			) : (
@@ -319,21 +336,24 @@ export function BrowserPane({ run, send }: BrowserProps) {
 						>
 							<CodeIcon />
 						</button>
-						<button
-							type="button"
-							title="File transfer"
-							aria-label="File transfer"
-							aria-pressed={tool === "files"}
-							onClick={() => open(tool === "files" ? undefined : "files")}
-						>
-							<UploadFileIcon size={17} />
-						</button>
+						{!remote && (
+							<button
+								type="button"
+								title="File transfer"
+								aria-label="File transfer"
+								aria-pressed={tool === "files"}
+								onClick={() => open(tool === "files" ? undefined : "files")}
+							>
+								<UploadFileIcon size={17} />
+							</button>
+						)}
 					</div>
 					{responsive && <Responsive key={size} state={state} act={act} />}
 					{tool === "files" && <Files act={act} />}
 					{state.frame && state.active ? (
 						<Screen
 							key={state.active}
+							remote={remote}
 							hover={state.control !== "agent"}
 							frame={state.frame}
 							viewport={state.viewport}

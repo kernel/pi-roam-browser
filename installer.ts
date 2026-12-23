@@ -9,7 +9,7 @@ import { chromium } from "playwright";
 // an unpinned package from the network or use the user's personal browser.
 export class Installer {
 	private child?: ChildProcess;
-	private status = "Install Chromium to use Browser.";
+	private status = "Run locally on the machine hosting Pi.";
 
 	get required(): string | undefined {
 		return this.child || !existsSync(chromium.executablePath()) ? this.status : undefined;

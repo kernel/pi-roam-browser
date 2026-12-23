@@ -3,8 +3,10 @@ import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { type PageStandIns, pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
 import { fireEvent, waitFor } from "@testing-library/dom";
+import { BrowserSettings } from "../browser-settings.tsx";
 import { BrowserPane } from "../pane.tsx";
 import type { Annotation, BrowserState, Command, Reply } from "../protocol.ts";
+import type { Config, Settings } from "../settings.ts";
 
 let page: PageStandIns;
 beforeEach(async () => {
@@ -315,10 +317,17 @@ it("uses the project path and selector for upload and download", async () => {
 	assert.deepEqual(commands.at(-1), { action: "download", selector: "#file", path: "files/a.txt" });
 });
 
+it("leaves setup to the owner when browser settings are unavailable", async () => {
+	page.render(<BrowserPane run={async () => ({ installation: "Chromium required" })} send={async () => {}} />);
+	await page.screen.findByText(/Ask the Pi owner/);
+	assert.equal(page.screen.queryByRole("button", { name: "Install Chromium" }), null);
+});
+
 it("offers a one-click install then opens the first tab", async () => {
 	let installed = false;
 	page.render(
 		<BrowserPane
+			kernelSetup={<button type="button">Use KERNEL ☁️</button>}
 			run={async (command) => {
 				if (command.action === "install") installed = true;
 				return installed ? { state: initial } : { installation: "Chromium required" };
@@ -329,4 +338,38 @@ it("offers a one-click install then opens the first tab", async () => {
 	await page.screen.findByText("Chromium required");
 	await click("Install Chromium");
 	await page.screen.findByAltText("Browser page");
+});
+
+it("creates and selects a profile and vault inline without losing the chosen proxy", async () => {
+	const initial: Settings = { config: { kind: "local" }, account: "demo", useAsDefault: false };
+	let saved: Config | undefined;
+	let useAsDefault: boolean | undefined;
+	page.render(
+		<BrowserSettings
+			initial={initial}
+			close={() => {}}
+			configure={async (command) => {
+				if (command.action === "save") {
+					saved = command.config;
+					useAsDefault = command.useAsDefault;
+				}
+				if (command.action === "create")
+					return { ...initial, created: { id: `${command.resource}-id`, name: command.name } };
+				return { ...initial, profiles: [], vaults: [], proxies: [{ id: "p", name: "Private" }] };
+			}}
+		/>,
+	);
+	await click("Kernel");
+	await page.user.selectOptions(await page.screen.findByLabelText("Proxy"), "p");
+	for (const name of ["profile", "vault"]) {
+		await click(`+ New ${name}`);
+		await page.user.type(await page.screen.findByLabelText(`New ${name} name`), "Demo");
+		await click("Create");
+	}
+	const checkbox = await page.screen.findByRole("checkbox", { name: "Use as default for new sessions" });
+	assert.equal(checkbox.matches(":checked"), false);
+	await page.user.click(checkbox);
+	await click("Save changes");
+	assert.equal(useAsDefault, true);
+	assert.deepEqual(saved, { kind: "kernel", proxy: { id: "p" }, profile: "profile-id", vaults: ["vault-id"] });
 });
