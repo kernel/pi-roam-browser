@@ -37,13 +37,24 @@ import { approvalPage } from "./approval-page.ts";
 import { approvalPath, BROWSER_SWITCHES, Browser, BrowserToolsKind, KernelToolsKind } from "./contract.ts";
 import { BrowserEngine, localBrowser } from "./engine.ts";
 import { Installer } from "./installer.ts";
-import { checkedCall, execute, vaultReply } from "./kernel-api.ts";
+import { checkedCall, execute, observeSpends, vaultReply } from "./kernel-api.ts";
 import { kernelFlow } from "./kernel-auth.ts";
 import { KernelBrowsers, type LiveBrowsers } from "./kernel-browser.ts";
 import { KERNEL_SWITCHES } from "./kernel-tools.ts";
 import { messages } from "./messages.ts";
 import { browserPlugin } from "./plugin.ts";
 import type { Reply } from "./protocol.ts";
+
+const handoffs = new Set([
+	"authorize",
+	"restart_verification",
+	"prepare_checkout",
+	"collect",
+	"1pw_create_access_request",
+	"1pw_recover",
+	"add_payment_method",
+	"link_balance_setup",
+]);
 
 const switches = browserPlugin.thingValue(BrowserToolsKind, "switches", switchesValue(BROWSER_SWITCHES));
 const kernelSwitches = browserPlugin.thingValue(KernelToolsKind, "kernel-switches", switchesValue(KERNEL_SWITCHES));
@@ -136,7 +147,7 @@ export default defineFacet((host) => {
 					const scope = await browserScope(things, session, conversation, ctx);
 					if (!scope.install || !scope.main) return null;
 					const { approvals } = browsers.get(session, scope);
-					for (const grant of approvals.values()) if (grant.id === id) return grant.reference;
+					for (const grant of approvals.values()) if (grant.id === id) return grant.links;
 					return null;
 				},
 				invoke: async ({ conversation, key, name, args }, ctx) => {
@@ -150,30 +161,35 @@ export default defineFacet((host) => {
 					const call = checkedCall(name, args);
 					const target = { id, vaults: saved.config.vaults, tasks: browsers.tasks(session, scope) };
 					try {
+						let created = false;
 						const { result } = await active.pages.run(scope, {
 							action: "kernel",
 							execute: async (signal) => {
-								const value = await execute(kernel.client(), target, call, signal);
+								const response = await execute(kernel.client(), target, call, signal);
+								created = response.created;
 								if (name === "repl") await active.pages.followVisibleTab(scope.conversation);
-								return value;
+								return response.value;
 							},
 						});
 						if (active.closing || current.value?.key !== key) throw invalid("args", "Browser closed.");
 						if (!name.includes("vault")) return { reply: JSON.stringify(result ?? null) };
-						const links: { label: string; url: string }[] = [];
-						const { reply, reference } = vaultReply(result, (label, url) => links.push({ label, url }));
+						const { reply, links } = vaultReply(result);
+						const pending = observeSpends(result, active.pendingSpends);
+						if (!("vault_id" in call.args && "key" in call.args) || name === "vault_item_events")
+							return { reply };
+						const item = JSON.stringify([call.args.vault_id, call.args.key]);
+						const previous = active.approvals.get(item);
+						const operation = call.name === "invoke_vault_operation" ? call.args.operation.type : undefined;
+						if (operation === "authorize" && pending) return { reply };
+						const requested = created || (operation && handoffs.has(operation));
+						if (!requested && operation && operation !== "1pw_access_request_status") return { reply };
+						if (previous && previous.links[0].url === links[0]?.url) return { reply };
 						let approval: string | undefined;
-						let changed = false;
-						if ("vault_id" in call.args && "key" in call.args && name !== "vault_item_events") {
-							const item = JSON.stringify([call.args.vault_id, call.args.key]);
-							if (reference && active.approvals.get(item)?.reference !== reference) {
-								approval = crypto.randomUUID();
-								active.approvals.set(item, { id: approval, reference });
-								changed = true;
-							} else if (!reference) changed = active.approvals.delete(item);
-						}
-						if (links.length) active.links = links;
-						if (links.length || changed) notices.set({ ...notices.value, [session]: crypto.randomUUID() });
+						if (requested && links.length) {
+							approval = crypto.randomUUID();
+							active.approvals.set(item, { id: approval, links });
+						} else if (!active.approvals.delete(item)) return { reply };
+						notices.set({ ...notices.value, [session]: crypto.randomUUID() });
 						return { reply, approval };
 					} catch (error) {
 						kernelError(error);
@@ -217,10 +233,7 @@ export default defineFacet((host) => {
 							await engine?.release(scope.project);
 						}
 						const result = await kernel.configure(scope.project, audience.value, command, ctx);
-						if (command.action === "read" && scope.main) {
-							result.links = browsers.links(session, scope);
-							if (current.value) result.config = current.value.config;
-						}
+						if (command.action === "read" && scope.main && current.value) result.config = current.value.config;
 						return result;
 					} catch (error) {
 						kernelError(error);

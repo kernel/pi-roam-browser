@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { invalid, type PersonId, type Writable } from "@earendil-works/pi-roam/v1";
 import type { Kernel } from "@onkernel/sdk";
 import { type Browser, chromium } from "playwright";
+import type { ApprovalLinks } from "./contract.ts";
 import { type BrowserSession, Project, viewport } from "./engine.ts";
 import type { Scope } from "./protocol.ts";
 import type { Remote } from "./settings.ts";
@@ -25,8 +26,8 @@ type Active = {
 	pages: Project;
 	key: string;
 	browserId?: string;
-	approvals: Map<string, { id: string; reference: string }>;
-	links: { label: string; url: string }[];
+	pendingSpends: Set<string>;
+	approvals: Map<string, { id: string; links: ApprovalLinks }>;
 	closing?: Promise<void>;
 };
 
@@ -41,10 +42,6 @@ export class KernelBrowsers {
 			this.goals.set(key, tasks);
 		}
 		return tasks;
-	}
-	links(session: string, scope: Scope) {
-		const active = this.sessions.get(session);
-		return active?.project === scope.project ? active.links : [];
 	}
 	private sessions = new Map<string, Active>();
 	private live: Pick<Writable<LiveBrowsers>, "value" | "set">;
@@ -74,7 +71,7 @@ export class KernelBrowsers {
 			profile: config.profile,
 			owner,
 			key: randomUUID(),
-			links: [],
+			pendingSpends: new Set(),
 			approvals: new Map(),
 			pages: new Project(
 				() =>

@@ -83,7 +83,7 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 			return Response.json({ session_id: "test", cdp_ws_url: `ws://127.0.0.1:${port}${path}` });
 		if (url.pathname === "/browsers/test/repl")
 			return Response.json({ success: true, content: [{ type: "text", text: "hello" }] });
-		if (url.pathname === "/vaults/shop/items/login")
+		if (url.pathname.startsWith("/vaults/shop/items/login"))
 			return Response.json({
 				action: {
 					name: "1password_access_approval",
@@ -91,9 +91,12 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 					access_request_reference: "private",
 				},
 			});
-		if (url.pathname === "/vaults/shop/items/wallet") {
+		if (url.pathname === "/vaults/shop/items/wallet" || url.pathname === "/vaults/shop/items/existing") {
 			assert.deepEqual(JSON.parse(String(init.body)), { type: "wallet", spec: { provider: "link" } });
-			return Response.json({ action: { name: "link_oauth", url: "https://example.org/private" } });
+			return Response.json(
+				{ action: { name: "link_oauth", url: "https://example.org/private" } },
+				{ status: url.pathname.endsWith("/wallet") ? 201 : 200 },
+			);
 		}
 		if (url.pathname === "/vaults/shop/items/card/operations") {
 			assert.deepEqual(JSON.parse(String(init.body)), {
@@ -158,25 +161,43 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
  return result.content[0].text;`),
 		/hello/,
 	);
-	assert.doesNotMatch(
+	const handoff =
 		await ask(`const wallet=await tools.rolandkakonyi__browser__kernel__put_vault_item({vault_id:'shop',key:'wallet',type:'wallet',spec:{provider:'link'}});
  await tools.rolandkakonyi__browser__kernel__invoke_vault_operation({vault_id:'shop',key:'card',operation:{type:'authorize',browser_id:'other',page_url:'https://shop.example.org'}});
- return wallet;`),
-		/private/,
-	);
+ return wallet;`);
+	assert.doesNotMatch(handoff, /private/);
+	assert.match(handoff, /Shown to the owner in chat/);
 	await server.host.root(
 		async (ctx) => {
 			const browser = await ctx.get(Browser, { session: h.session });
 			const key = await until(browser.mode, (m) => m !== "local" && m !== "kernel", within("active", ctx));
 			const settings = await browser.configure({ conversation, command: { action: "read" } }, ctx);
-			assert.deepEqual(settings?.links, [{ label: "link_oauth", url: "https://example.org/private" }]);
+			assert(settings && !("links" in settings));
 			const approval = await server.host.root(
 				async (worker) => {
 					const tools = await worker.get(Browser, { session: h.session });
-					const { reply, approval } = await tools.invoke(
-						{ conversation, key, name: "get_vault_item", args: { vault_id: "shop", key: "login" } },
+					const existing = await tools.invoke(
+						{
+							conversation,
+							key,
+							name: "put_vault_item",
+							args: { vault_id: "shop", key: "existing", type: "wallet", spec: { provider: "link" } },
+						},
 						worker,
 					);
+					assert.equal(existing.approval, undefined);
+					assert.doesNotMatch(existing.reply, /private/);
+					const login = { vault_id: "shop", key: "login" };
+					const read = await tools.invoke({ conversation, key, name: "get_vault_item", args: login }, worker);
+					assert.equal(read.approval, undefined);
+					assert.doesNotMatch(read.reply, /private/);
+					const invoke = (type: string) =>
+						tools.invoke(
+							{ conversation, key, name: "invoke_vault_operation", args: { ...login, operation: { type } } },
+							worker,
+						);
+					assert.equal((await invoke("1pw_access_request_status")).approval, undefined);
+					const { reply, approval } = await invoke("1pw_create_access_request");
 					assert(approval);
 					assert.doesNotMatch(reply, /private/);
 					assert.equal(await tools.approval({ conversation, id: approval }, worker), null);
@@ -185,7 +206,12 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 				context,
 				{ principal: { kind: "worker", session: h.session } },
 			);
-			assert.equal(await browser.approval({ conversation, id: approval }, ctx), "private");
+			assert.deepEqual(await browser.approval({ conversation, id: approval }, ctx), [
+				{
+					label: "Review in 1Password",
+					url: "onepassword://grant-brokered-access?access_request_reference=private",
+				},
+			]);
 			await browser.run({ conversation, key, command: { action: "pause" } }, ctx);
 			await server.host.root(
 				async (worker) => {
@@ -232,7 +258,10 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 		"POST /reports",
 		"PUT /vaults/shop/items/wallet",
 		"POST /vaults/shop/items/card/operations",
+		"PUT /vaults/shop/items/existing",
 		"GET /vaults/shop/items/login",
+		"POST /vaults/shop/items/login/operations",
+		"POST /vaults/shop/items/login/operations",
 		"DELETE /browsers/test",
 	]);
 });
@@ -246,10 +275,40 @@ test("1Password approvals stay out of the browser pane and agent output, includi
 		instructions: "Poll for the decision.",
 	};
 	for (const value of [{ action }, [{ action }]]) {
-		const result = vaultReply(value, () => assert.fail("unexpected pane link"));
-		assert.equal(result.reference, reference);
+		const result = vaultReply(value);
+		assert.equal(result.links.length, Array.isArray(value) ? 0 : 1);
 		assert.doesNotMatch(result.reply, /test_approval|onepassword:|access_request_reference/);
 		assert.match(result.reply, /Poll for the decision/);
+	}
+});
+
+test("vault replies redact hosted actions without promoting unrelated items", () => {
+	const url = "https://example.org/private";
+	const action = { name: "spend_approval", url };
+	for (const value of [
+		[{ action }],
+		{ expanded: { payment_methods: [{ action }] } },
+		{ action: { name: "card_ingest", url } },
+		{ action_url: url },
+	]) {
+		const { links, reply } = vaultReply(value);
+		assert.deepEqual(links, []);
+		assert.doesNotMatch(reply, /private/);
+	}
+	for (const value of [
+		{ action },
+		{ action: { name: "collect", url } },
+		{ type: "link_balance_setup", url },
+		{ state: { preparation: { status: "awaiting_approval", approval_url: url } } },
+		{
+			type: "add_payment_method",
+			payment_method: { action: { name: "card_enrollment", url, capture_token: "private" } },
+		},
+	]) {
+		const { links, reply } = vaultReply(value);
+		assert.equal(links.length, 1);
+		assert.equal(links[0].url, url);
+		assert.doesNotMatch(reply, /private/);
 	}
 });
 

@@ -10,6 +10,9 @@
 
 ### Changed
 
+- Click a page field to type or paste. The frame outline shows when the browser has keyboard focus.
+- New vault requests appear in the owner’s chat, not the Browser pane. Listing or reading items no longer surfaces pending approvals.
+
 - Ask the main agent to open a Kernel browser from the first message, even when the project still uses local Chromium. Only the owner can enable Kernel or attach vaults.
 
 - When Chromium is missing, the Browser pane offers cloud and local setup as equal choices. Connecting to Kernel opens the project settings directly.

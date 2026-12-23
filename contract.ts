@@ -1,4 +1,5 @@
 import {
+	arr,
 	bytes,
 	method,
 	nul,
@@ -7,6 +8,7 @@ import {
 	opt,
 	Server,
 	SessionId,
+	type Static,
 	str,
 	ThingId,
 	union,
@@ -50,6 +52,8 @@ export const KernelToolsKind = browserPlugin.thing("kernel", toolSwitches(KERNEL
 export const kernelSetup = "kernel-setup";
 export const approvalPath = browserPlugin.route("onepassword");
 export const approvalPrefix = "onepassword://grant-brokered-access?access_request_reference=";
+const ApprovalLinks = arr(obj({ label: str(), url: str() }));
+export type ApprovalLinks = Static<typeof ApprovalLinks>;
 export type ApprovalData = { id: string };
 export const Approval = browserPlugin.entry<ApprovalData>("onepassword-approval");
 export const Browser = browserPlugin.remote("browser", {
@@ -63,7 +67,7 @@ export const Browser = browserPlugin.remote("browser", {
 			obj({ conversation: ConversationKey, key: str(), name: oneOf(...KERNEL_SWITCHES), args: unknown() }),
 			obj({ reply: str(), approval: opt(str()) }),
 		),
-		approval: method(obj({ conversation: ConversationKey, id: str() }), union([str(), nul()])),
+		approval: method(obj({ conversation: ConversationKey, id: str() }), union([ApprovalLinks, nul()])),
 		start: method(obj({ conversation: ConversationKey }), oneOf("opened", "setup_required")),
 		stop: method(obj({ conversation: ConversationKey, key: str() })),
 		configure: method(obj({ conversation: ConversationKey, command: Configure }), union([Settings, nul()])),

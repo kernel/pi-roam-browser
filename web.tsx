@@ -115,7 +115,7 @@ function BrowserView({ session, conversation, route }: SidePartProps<BrowserRout
 }
 
 const none = [] as const;
-const readBrowser = ["mode", "notice"] as const;
+const readBrowser = ["mode"] as const;
 function Connected({
 	session,
 	conversation,
@@ -144,7 +144,7 @@ function Connected({
 		setSettings(result.value);
 		return result.value;
 	}
-	const ready = browser ? `${browser.data.mode}:${browser.data.notice}` : undefined;
+	const ready = browser?.data.mode;
 	const read = useEffectEvent(() => configure({ action: "read" }));
 	useEffect(() => {
 		if (ready !== undefined) void read().catch(() => setSettings(null));
@@ -229,13 +229,6 @@ function Connected({
 					</button>
 				)}
 			</div>
-			{!local &&
-				mode !== "kernel" &&
-				settings?.links?.map(({ label, url }) => (
-					<a href={url} key={url} target="_blank" rel="noreferrer">
-						Kernel · {label.replaceAll("_", " ")} ↗
-					</a>
-				))}
 			{editing && settings ? (
 				<BrowserSettings
 					initial={settings}

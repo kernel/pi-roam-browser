@@ -336,13 +336,21 @@ it("connects without local Chromium, forwards keyboard input and hands off 1Pass
 	const server = await testServer({ ...localServer, plugins: [await pluginRoot(t), TEST_MODEL_PROVIDER] }, context);
 	t.after(() => server.close(context));
 	const origin = `http://127.0.0.1:${server.port}`;
-	const request = (type: string) =>
+	const request = (type: string, key = "login") =>
 		callAnswer("codemode", {
-			code: `return await tools.rolandkakonyi__browser__kernel__invoke_vault_operation({vault_id:"test-id",key:"login",operation:{type:"${type}"}})`,
+			code: `return await tools.rolandkakonyi__browser__kernel__invoke_vault_operation({vault_id:"test-id",key:"${key}",operation:{type:"${type}"}})`,
 		});
 	const { token, path } = await session(server, "about:blank", [
 		callAnswer("codemode", { code: `return await tools.rolandkakonyi__browser__kernel__open({})` }),
 		"Select a vault to continue.",
+		callAnswer("codemode", {
+			code: `return await tools.rolandkakonyi__browser__kernel__list_vault_items({vault_id:"test-id"})`,
+		}),
+		request("authorize", "old"),
+		"Vault listed.",
+		request("authorize", "card"),
+		request("authorize", "card"),
+		"Review the payment in chat.",
 		request("1pw_create_access_request"),
 		request("1pw_access_request_status"),
 		"Please review the 1Password request in chat.",
@@ -388,6 +396,14 @@ it("connects without local Chromium, forwards keyboard input and hands off 1Pass
 			if (init.method === "DELETE") return new Response(null, { status: 204 });
 			if (url.pathname === "/browsers")
 				return Response.json({ session_id: "test", cdp_ws_url: `ws://127.0.0.1:${port}${endpoint}` });
+			const old = { id: "old-card", key: "old", action: { name: "spend_approval", url: "https://example.org/old" } };
+			if (url.pathname === "/vaults/test-id/items") return Response.json([old]);
+			if (url.pathname === "/vaults/test-id/items/old/operations") return Response.json(old);
+			if (url.pathname === "/vaults/test-id/items/card/operations")
+				return Response.json({
+					id: "new-card",
+					action: { name: "spend_approval", url: "https://example.org/new" },
+				});
 			if (url.pathname === "/vaults/test-id/items/login/operations")
 				return Response.json(
 					approved
@@ -457,6 +473,13 @@ it("connects without local Chromium, forwards keyboard input and hands off 1Pass
 	await page.keyboard.press("Escape");
 	assert.equal(await page.getByLabel("Browser keyboard").evaluate((el) => el.matches(":focus")), false);
 
+	await ask(page, "List the vault", "Vault listed.");
+	assert.equal(await page.locator('a[href="https://example.org/old"]').count(), 0);
+	await ask(page, "Authorize", "Review the payment in chat.");
+	const payment = page.getByRole("region", { name: "Conversation" }).getByRole("link", { name: /Review payment/ });
+	await payment.waitFor();
+	assert.equal(await payment.getAttribute("href"), "https://example.org/new");
+	assert.equal(await page.locator('a[href="https://example.org/new"]').count(), 1);
 	await ask(page, "Request access", "Please review the 1Password request in chat.");
 
 	const card = page.getByRole("region", { name: "Conversation" }).getByRole("link", { name: /Review in 1Password/ });

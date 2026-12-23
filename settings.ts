@@ -27,7 +27,6 @@ const Resource = obj({ id: str(), name: str() });
 export const Settings = obj({
 	config: Config,
 	useAsDefault: opt(bool()),
-	links: opt(arr(obj({ label: str(), url: str() }))),
 	account: opt(str()),
 	created: opt(Resource),
 	profiles: opt(arr(Resource)),

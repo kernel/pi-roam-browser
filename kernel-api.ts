@@ -1,6 +1,6 @@
 import { checkValue, invalid } from "@earendil-works/pi-roam/v1";
 import type { Kernel } from "@onkernel/sdk";
-import { approvalPrefix } from "./contract.ts";
+import { type ApprovalLinks, approvalPrefix } from "./contract.ts";
 import { type KernelCall, type KernelTool, specs } from "./kernel-tools.ts";
 
 export function checkedCall(name: KernelTool, args: unknown): KernelCall {
@@ -16,11 +16,28 @@ function itemPath({ vault_id, key }: { vault_id: string; key: string }) {
 type Target = { id: string; vaults: string[]; tasks: Set<string> };
 
 export async function execute(api: Kernel, target: Target, call: KernelCall, signal: AbortSignal) {
-	const { id, vaults, tasks } = target;
+	const { vaults, tasks } = target;
 	const { name, args } = call;
 	if ("vault_id" in args && !vaults.includes(args.vault_id))
 		throw invalid("args", "Vault not attached to this browser.");
 	if ("task_id" in args && !tasks.has(args.task_id)) throw invalid("args", "Task not created in this session.");
+	if (name === "put_vault_item") {
+		const { data, response } = await api
+			.put(itemPath(args), { body: { type: args.type, spec: args.spec }, signal })
+			.withResponse();
+		// A matching PUT returns the existing item (200), including any old pending request.
+		return { value: data, created: response.status === 201 };
+	}
+	return { value: await request(api, target, call, signal), created: false };
+}
+
+async function request(
+	api: Kernel,
+	{ id, vaults, tasks }: Target,
+	call: Exclude<KernelCall, { name: "put_vault_item" }>,
+	signal: AbortSignal,
+) {
+	const { name, args } = call;
 	const items = api.vaults.items;
 	const options = { signal };
 	switch (name) {
@@ -47,8 +64,6 @@ export async function execute(api: Kernel, target: Target, call: KernelCall, sig
 		case "delete_vault_item":
 			return items.delete(args.key, { id_or_name: args.vault_id }, options);
 		// The API validates provider-specific payloads; keep the entire discriminated union open to new providers.
-		case "put_vault_item":
-			return api.put(itemPath(args), { body: { type: args.type, spec: args.spec }, signal });
 		case "update_vault_item":
 			return api.patch(itemPath(args), { body: args.body, signal });
 		case "invoke_vault_operation": {
@@ -87,28 +102,67 @@ export async function execute(api: Kernel, target: Target, call: KernelCall, sig
 	}
 }
 
-// Neither the native URL nor the equivalent access_request_reference belongs in a tool result.
-export function vaultReply(value: unknown, offer: (label: string, url: string) => void) {
-	let reference: string | undefined;
-	const reply = JSON.stringify(value ?? null, (key, field) => {
-		if ((key === "approval_url" || key === "action_url") && typeof field === "string") {
-			if (field.startsWith("https://")) offer("approval", field);
-			return undefined;
+function record(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+const labels = new Map([
+	["1password_oauth", "Connect 1Password"],
+	["link_oauth", "Connect Link"],
+	["shop_pay_oauth", "Connect Shop Pay"],
+	["collect", "Enter credentials"],
+	["card_enrollment", "Add payment method"],
+	["spend_approval", "Review payment"],
+]);
+
+// Only the requested item's own action, never a list, expansion or event history.
+function approvalLinks(item: unknown): ApprovalLinks {
+	if (!record(item)) return [];
+	const links: ApprovalLinks = [];
+	function offer(label: string | undefined, url: unknown) {
+		if (label && typeof url === "string" && url.startsWith("https://")) links.push({ label, url });
+	}
+	if (item.type === "link_balance_setup") offer("Set up Link balance", item.url);
+	const source = item.type === "add_payment_method" && record(item.payment_method) ? item.payment_method : item;
+	const action = source.action;
+	if (record(action) && typeof action.name === "string") {
+		const { name, url, connect_url } = action;
+		if (name === "1password_access_approval" && typeof url === "string" && url.startsWith(approvalPrefix)) {
+			const ref = url.slice(approvalPrefix.length);
+			if (/^[a-zA-Z0-9_-]+$/.test(ref) && ref.length <= 65536) links.push({ label: "Review in 1Password", url });
+		} else offer(labels.get(name), url);
+		if (name === "1password_oauth" && connect_url !== url) offer("Connect on another device", connect_url);
+	}
+	if (record(item.state)) {
+		for (const pending of [item.state.preparation, item.state.authorization]) {
+			if (record(pending) && pending.status === "awaiting_approval" && !links.length)
+				offer("Review payment", pending.approval_url);
 		}
-		if (field && typeof field === "object" && (key === "action" || field.type === "link_balance_setup")) {
-			if (field.name === "1password_access_approval") {
-				if (typeof field.url === "string" && field.url.startsWith(approvalPrefix)) {
-					const ref = field.url.slice(approvalPrefix.length);
-					if (/^[a-zA-Z0-9_-]+$/.test(ref) && ref.length <= 65536) reference = ref;
-				}
-				return { name: field.name, instructions: field.instructions };
-			}
-			const { url, connect_url, ...rest } = field;
-			for (const link of [url, connect_url])
-				if (typeof link === "string" && link.startsWith("https://")) offer(field.name ?? field.type, link);
+	}
+	return links;
+}
+
+// authorize also polls an existing spend. Remember item IDs, not their private URLs.
+export function observeSpends(value: unknown, pending: Set<string>) {
+	let alreadyPending = false;
+	for (const item of Array.isArray(value) ? value : [value]) {
+		if (!record(item) || typeof item.id !== "string") continue;
+		if (record(item.action) && item.action.name === "spend_approval") {
+			alreadyPending = item === value && pending.has(item.id);
+			pending.add(item.id);
+		} else pending.delete(item.id);
+	}
+	return alreadyPending;
+}
+
+export function vaultReply(value: unknown) {
+	const reply = JSON.stringify(value ?? null, (key, field) => {
+		if (["access_request_reference", "capture_token", "action_url", "approval_url"].includes(key)) return undefined;
+		if (record(field) && (key === "action" || field.type === "link_balance_setup")) {
+			const { url: _url, connect_url: _connect, ...rest } = field;
 			return rest;
 		}
 		return field;
 	});
-	return { reply, reference };
+	return { reply, links: approvalLinks(value) };
 }

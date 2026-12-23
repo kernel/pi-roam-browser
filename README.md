@@ -36,7 +36,7 @@ Kernel runs a headful browser with automatic challenge handling. `localhost` is 
 
 **Personal defaults are not shared.** Giving another person, group or agent outside the session access stops the personal browser. Configure shared access separately.
 
-**Share only with trusted participants.** Anyone with access to this Pi Roam session may access the browser's signed-in sites and use credentials from the selected vaults and profile. Selected vaults allow item changes, deletion, wallet and payment operations, subject to the permissions you grant. Use a dedicated vault. The owner opens hosted collection and payment links in the pane. Pausing prevents new agent calls and withholds pending results, but does not stop code already running in the browser.
+**Share only with trusted participants.** Anyone with access to this Pi Roam session may access the browser's signed-in sites and use credentials from the selected vaults and profile. Selected vaults allow item changes, deletion, wallet and payment operations, subject to the permissions you grant. Use a dedicated vault. When Pi requests approval or credential collection, the owner opens the link in chat. Reading the vault does not post pending requests. Pausing prevents new agent calls and withholds pending results, but does not stop code already running in the browser.
 
 Pi refreshes access automatically. If the connection drops after Kernel receives a refresh but before Pi receives the new credential, disconnect and reconnect in Browser settings. Reusing the previous credential would revoke the sign-in. Disconnecting clears the resource selections for all projects on this Pi.
 

@@ -12,7 +12,7 @@ The Pi owner controls the OAuth connection and project settings. The browser ses
 
 A personal default applies only when the owner and the session’s own agents are the only parties on both the session and its agent. The plugin checks effective roles, not just the Private switch. Sharing stops the personal browser; it does not redact earlier messages or screenshots.
 
-Pi Secrets stores the OAuth credential. The owner opens hosted approval links in the Browser pane. For 1Password, chat stores only a random request ID. The owner’s client fetches the pending link from the running session and passes its reference to the handoff page in the URL fragment, not the HTTP request. Do not share the copied link. Use a dedicated test project for integration tests. Do not send private browser URLs, authorization redirects, collection links or reports containing personal data to an agent.
+Pi Secrets stores the OAuth credential. Chat stores only a random request ID for vault handoffs. Only the owner’s client can fetch the links from the running session. For 1Password, the client passes the reference to the handoff page in the URL fragment, not the HTTP request. Do not share the copied link. Use a dedicated test project for integration tests. Do not send private browser URLs, authorization redirects, collection links or reports containing personal data to an agent.
 
 ## What the local plugin protects
 
