@@ -307,7 +307,7 @@ document.addEventListener("selectionchange", report);
 	}
 });
 
-it("connects from the pane through the Pi callback and refreshes before listing resources", async (t) => {
+it("connects without local Chromium and refreshes before listing resources", async (t) => {
 	const server = await testServer({ ...localServer, plugins: [await pluginRoot(t), TEST_MODEL_PROVIDER] }, context);
 	t.after(() => server.close(context));
 	const origin = `http://127.0.0.1:${server.port}`;
@@ -352,10 +352,17 @@ it("connects from the pane through the Pi callback and refreshes before listing 
 		await route.fulfill({ status: 302, headers: { location: callback.href } });
 	});
 	await page.goto(origin + path);
-	await ask(page, "Open browser", "Navigation complete");
-	await page.getByRole("button", { name: "Browser settings" }).click();
-	await page.getByRole("button", { name: "Kernel", exact: true }).click();
-	await page.getByRole("button", { name: "Connect Kernel" }).click();
+	t.mock.method(chromium, "executablePath", () => `${server.home}/missing-chromium`);
+	await page
+		.getByRole("button", { name: /Add a view/ })
+		.first()
+		.click();
+	await page.getByRole("menuitem", { name: "Browser" }).click();
+	await page.getByRole("button", { name: "Install Chromium" }).waitFor();
+	await page.getByRole("button", { name: "Connect your KERNEL account ☁️" }).click();
+	await page.getByRole("checkbox", { name: "Test vaults" }).waitFor();
+	await page.getByRole("button", { name: "Cancel", exact: true }).click();
+	await page.getByRole("button", { name: "Use KERNEL ☁️" }).click();
 	await page.getByRole("checkbox", { name: "Test vaults" }).check();
 	await page.getByLabel("Profile", { exact: true }).selectOption("test-id");
 	await page.getByRole("button", { name: "Save changes" }).click();

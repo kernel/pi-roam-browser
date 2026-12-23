@@ -1,14 +1,43 @@
 import { flowOf } from "@earendil-works/pi-roam/v1/auth";
-import { SignInForm } from "@earendil-works/pi-roam/v1/web/auth";
+import { SignInForm, SignInResume } from "@earendil-works/pi-roam/v1/web/auth";
 import { useEffect, useEffectEvent, useState } from "react";
 import { BrowserToolsKind } from "./contract.ts";
 import styles from "./pane.module.css";
 import type { Configure, Remote, Settings } from "./settings.ts";
 
-type Props = { initial: Settings; configure: (command: Configure) => Promise<Settings>; close: () => void };
+type Props = {
+	initial: Settings;
+	startOnKernel?: boolean;
+	configure: (command: Configure) => Promise<Settings>;
+	close: () => void;
+};
 
-export function BrowserSettings({ initial, configure, close }: Props) {
-	const [remote, setRemote] = useState(initial.config.kind === "kernel");
+export function KernelSetup({ initial, configure, open }: Pick<Props, "initial" | "configure"> & { open: () => void }) {
+	const [error, setError] = useState("");
+	if (initial.account)
+		return (
+			<button type="button" className={styles.setupButton} onClick={open}>
+				Use KERNEL ☁️
+			</button>
+		);
+	return (
+		<SignInResume value="started-here">
+			<SignInForm
+				flow={flowOf(BrowserToolsKind)}
+				label="Connect your KERNEL account ☁️"
+				name="Kernel"
+				methods={["oauth"]}
+				onDone={(attempt) =>
+					void configure({ action: "connect", attempt }).then(open, (reason) => setError(String(reason)))
+				}
+			/>
+			{error && <div role="alert">{error}</div>}
+		</SignInResume>
+	);
+}
+
+export function BrowserSettings({ initial, startOnKernel, configure, close }: Props) {
+	const [remote, setRemote] = useState(startOnKernel || initial.config.kind === "kernel");
 	const [draft, setDraft] = useState<Remote>(
 		initial.config.kind === "kernel" ? initial.config : { kind: "kernel", proxy: { mode: "auto" }, vaults: [] },
 	);

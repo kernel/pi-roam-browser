@@ -21,7 +21,7 @@ import {
 	sidePart,
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
-import { BrowserSettings } from "./browser-settings.tsx";
+import { BrowserSettings, KernelSetup } from "./browser-settings.tsx";
 import { BROWSER_SWITCHES, Browser, BrowserToolsKind, KernelToolsKind } from "./contract.ts";
 import { feedback } from "./feedback.ts";
 import { KERNEL_SWITCHES } from "./kernel-tools.ts";
@@ -116,7 +116,7 @@ function Connected({
 	const { overlap } = useAction(browser);
 	const launch = useAction(browser);
 	const [settings, setSettings] = useState<Settings>();
-	const [editing, setEditing] = useState(false);
+	const [editing, setEditing] = useState<"settings" | "kernel">();
 	async function configure(command: Configure) {
 		const result = await overlap((ctx) => browser!.plain.configure({ conversation, command }, ctx));
 		if (result.kind === "failed") throw new Error(result.error);
@@ -192,7 +192,7 @@ function Connected({
 						type="button"
 						title="Browser settings"
 						aria-label="Browser settings"
-						onClick={() => setEditing(!editing)}
+						onClick={() => setEditing(editing ? undefined : "settings")}
 					>
 						<SettingsIcon size={16} />
 					</button>
@@ -206,7 +206,12 @@ function Connected({
 					</a>
 				))}
 			{editing && settings ? (
-				<BrowserSettings initial={settings} configure={configure} close={() => setEditing(false)} />
+				<BrowserSettings
+					initial={settings}
+					startOnKernel={editing === "kernel"}
+					configure={configure}
+					close={() => setEditing(undefined)}
+				/>
 			) : mode === "kernel" ? (
 				<div className={styles.pane}>
 					<div className={styles.empty}>
@@ -222,7 +227,15 @@ function Connected({
 					</div>
 				</div>
 			) : (
-				<BrowserPane key={mode} run={run} send={send} remote={!local} />
+				<BrowserPane
+					key={mode}
+					run={run}
+					send={send}
+					remote={!local}
+					kernelSetup={
+						settings && <KernelSetup initial={settings} configure={configure} open={() => setEditing("kernel")} />
+					}
+				/>
 			)}
 		</>
 	);

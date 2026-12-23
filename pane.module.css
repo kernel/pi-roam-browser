@@ -138,6 +138,36 @@
 	overflow-wrap: anywhere;
 	color: var(--muted);
 }
+.setup {
+	width: min(100%, 320px);
+}
+.setup h2 {
+	color: var(--semantic-color-text-primary);
+	font-weight: 550;
+	font-size: 1.2em;
+	margin: 0 0 20px;
+}
+.setup p {
+	margin: 7px 0 0;
+	line-height: 1.5;
+}
+.setup hr {
+	border: 0;
+	border-top: 1px solid var(--line);
+	margin: 18px 0;
+}
+.pane .setup button:is(.setupButton, [data-providers-start]) {
+	width: 100%;
+	min-height: 40px;
+	white-space: normal;
+	font-weight: 500;
+	border: 1px solid var(--line);
+	background: var(--semantic-color-background-fill-primary);
+	color: var(--semantic-color-text-on-primary-fill);
+}
+.pane .setup button:is(.setupButton, [data-providers-start]):enabled:hover {
+	opacity: 0.85;
+}
 .stage {
 	overflow: hidden;
 	touch-action: none;

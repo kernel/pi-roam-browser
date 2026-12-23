@@ -84,7 +84,10 @@ function browserTool(session: SessionId, name: Tool): CodeModeTool {
 				await (await ctx.get(Shows, {})).showPart({ part: browserPlugin.id("pane"), value: conversation }, ctx);
 				return JSON.parse(response.reply);
 			}, context);
-			if (reply.installation) throw new Error(reply.installation);
+			if (reply.installation)
+				throw new Error(
+					`The Pi owner must install Chromium or connect KERNEL in the Browser pane. ${reply.installation}`,
+				);
 			if (reply.screenshot !== undefined) {
 				const image = { type: "image", mimeType: "image/jpeg", data: reply.screenshot } as const;
 				return { output: [image], structuredOutput: image };

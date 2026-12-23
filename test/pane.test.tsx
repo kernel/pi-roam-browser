@@ -317,10 +317,17 @@ it("uses the project path and selector for upload and download", async () => {
 	assert.deepEqual(commands.at(-1), { action: "download", selector: "#file", path: "files/a.txt" });
 });
 
+it("leaves setup to the owner when browser settings are unavailable", async () => {
+	page.render(<BrowserPane run={async () => ({ installation: "Chromium required" })} send={async () => {}} />);
+	await page.screen.findByText(/Ask the Pi owner/);
+	assert.equal(page.screen.queryByRole("button", { name: "Install Chromium" }), null);
+});
+
 it("offers a one-click install then opens the first tab", async () => {
 	let installed = false;
 	page.render(
 		<BrowserPane
+			kernelSetup={<button type="button">Use KERNEL ☁️</button>}
 			run={async (command) => {
 				if (command.action === "install") installed = true;
 				return installed ? { state: initial } : { installation: "Chromium required" };

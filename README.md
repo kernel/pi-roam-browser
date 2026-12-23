@@ -16,14 +16,14 @@ In **Plugins → Add plugin**, paste the following source, review it and install
 git:github.com/kernel/pi-roam-browser@main
 ```
 
-Open a session with a working folder on **This device**, then choose **+ → Browser**. For local browsing, select **Install Chromium** if prompted. The plugin downloads Playwright's matching Chromium build on the Pi Roam server. It doesn't use your personal Chrome profile.
+Open a session with a working folder on **This device**. Click **+** next to **Chat** and choose **Browser**. If Chromium isn’t installed, choose **Connect your KERNEL account ☁️** to run in the cloud or **Install Chromium** to run locally. The plugin downloads Playwright's matching Chromium build on the Pi Roam server. It doesn't use your personal Chrome profile.
 
 - **Requirements:** Pi Roam 1.10 or later in the 1.x series, network access for installation, and, for local browsing, a host that supports sandboxed Chromium. For Linux setup, see [Contributing](CONTRIBUTING.md#run-locally).
 - **Updates:** `@main` follows the branch when you update the plugin. To stay on one version, replace `@main` with a commit. Install only sources you trust: plugin code runs on the server.
 
 ## Run the browser on Kernel
 
-1. In the Browser pane, open **Browser settings** → **Kernel** → **Connect Kernel**. The Pi owner signs in once for this Pi. Select the Kernel project and approve the permissions on the consent page. Use HTTPS or localhost to open Pi.
+1. Connect from the setup screen or open **Browser settings** → **Kernel** → **Connect Kernel**. The Pi owner signs in once for this Pi. Select the Kernel project and approve the permissions on the consent page. Use HTTPS or localhost to open Pi.
 2. Pick a profile or choose **New profile**. Changes to the selected profile are always saved on close. No profile means the next browser starts fresh. Choose Automatic, Direct or a saved proxy and check the vaults this project may use.
 3. **Save changes**, then **Open Kernel browser** or ask the main agent to open it. Saving replaces the browser configuration for the Pi project (or this session outside a project). It closes the project's open browsers. The local Chromium install is not needed.
 
