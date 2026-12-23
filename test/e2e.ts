@@ -571,7 +571,9 @@ it("hands off 1Password access once and dismisses the card after approval", asyn
 it("keeps the browser open through a 1Password fill and restores control without resubmitting", async (t) => {
 	const connect = chromium.connectOverCDP.bind(chromium);
 	const clients: Browser[] = [];
+	let locked = false;
 	t.mock.method(chromium, "connectOverCDP", async (url: string) => {
+		if (locked) throw new Error("423 browser locked");
 		const client = await connect(url);
 		clients.push(client);
 		return client;
@@ -581,22 +583,27 @@ it("keeps the browser open through a 1Password fill and restores control without
 	const { page, chrome } = await kernelPage(t, [request("1pw_fill"), "Submitted."], async (path) => {
 		if (path !== "/vaults/test-id/items/login/operations") return;
 		fills++;
+		locked = true;
 		await clients[0].close();
 		await release.promise;
 		return Response.json({ type: "1pw_fill", status: "fill_submitted" });
 	});
 	await openKernel(page);
 	await waitForFit(page);
+	const surface = page.getByRole("application", { name: "Interactive browser" });
 	const response = ask(page, "Fill the login", "Submitted.");
 	try {
 		await page.getByText(/Reconnecting to the Kernel browser/).waitFor();
 		assert.equal(clients.length, 1);
 		await chrome.pages()[0].setContent('<input style="position:fixed;inset:0;width:100%;height:100%">');
+		// CDP can recover before the tool response arrives.
+		locked = false;
+		await surface.waitFor({ timeout: 5000 });
 	} finally {
 		release.resolve();
+		await response;
 	}
-	await response;
-	await page.getByRole("application", { name: "Interactive browser" }).click();
+	await surface.click();
 	await page.keyboard.type("ok");
 	await chrome
 		.pages()[0]

@@ -29,7 +29,6 @@ type Active = {
 	key: string;
 	browserId?: string;
 	reconnecting?: boolean;
-	pendingFills: number;
 	approvals: VaultApprovals;
 	closing?: Promise<void>;
 };
@@ -72,7 +71,6 @@ export class KernelBrowsers {
 			owner,
 			key: randomUUID(),
 			approvals: new VaultApprovals(),
-			pendingFills: 0,
 			pages: new Project(
 				() => this.attach(session, scope, active, api, config),
 				undefined,
@@ -134,15 +132,13 @@ export class KernelBrowsers {
 			}
 		};
 
-		// Exclusive vault fills revoke customer CDP connections, not the browser session.
 		// Retry only the attachment; never replay an operation or launch a replacement.
 		const reconnect = async () => {
 			if (signal.aborted) return;
 			active.reconnecting = true;
 			for (let wait = 250; !signal.aborted; wait = Math.min(5000, wait * 2)) {
 				try {
-					await delay(active.pendingFills ? 250 : wait, undefined, { signal });
-					if (active.pendingFills) continue;
+					await delay(wait, undefined, { signal });
 					const next = await reattach(api, session_id, signal);
 					if (signal.aborted) {
 						await next?.close();

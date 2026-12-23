@@ -94,7 +94,7 @@ test("chats can use the same saved profile concurrently and close independently"
 	assert.deepEqual(calls.slice(3), ["DELETE /browsers/second"]);
 });
 
-test("a CDP interruption during fill preserves the session, pause and visible page", async (t) => {
+test("a dropped CDP connection recovers without an agent call and preserves pause", async (t) => {
 	const { context, url } = await endpoint(t);
 	const page = context.pages()[0];
 	await page.setContent('<title>Login</title><input id="code">');
@@ -104,10 +104,10 @@ test("a CDP interruption during fill preserves the session, pause and visible pa
 	t.after(() => pool.close());
 	const connect = chromium.connectOverCDP.bind(chromium);
 	const connections: Browser[] = [];
-	let locked = false;
+	let unavailable = false;
 	const attempts = t.mock.method(chromium, "connectOverCDP", async (address: string) => {
 		assert.equal(address, url);
-		if (locked) throw Error("423 browser locked");
+		if (unavailable) throw new Error("Connection refused");
 		const browser = await connect(address);
 		connections.push(browser);
 		return browser;
@@ -115,31 +115,25 @@ test("a CDP interruption during fill preserves the session, pause and visible pa
 	await pool.open("s", scope, remote, client);
 	const active = pool.get("s", scope);
 	const { key, pages } = active;
-	const fill = t.mock.fn(async () => {
-		locked = true;
-		await connections[0].close();
-		await t.waitFor(() => assert.equal(attempts.mock.callCount(), 2));
-		assert.deepEqual(calls, ["POST /browsers", "GET /browsers/session"]);
-		await page.setContent('<title>Signed in</title><input id="code">');
-		locked = false;
-		return "filled";
-	});
-	const reply = await pages.run({ ...scope, agent: true }, { action: "kernel", execute: fill });
-	assert.equal(reply.result, "filled");
 	await pages.run(scope, { action: "pause" });
+	unavailable = true;
+	await connections[0].close();
+	await t.waitFor(() => assert.equal(attempts.mock.callCount(), 2));
+	assert.deepEqual(calls, ["POST /browsers", "GET /browsers/session"]);
+	await page.setContent('<title>Restored</title><input id="code">');
+	unavailable = false;
 	await t.waitFor(
 		async () => {
 			const { state } = await pages.run(scope, { action: "state" });
-			assert.equal(state?.tabs[0]?.title, "Signed in");
+			assert.equal(state?.tabs[0]?.title, "Restored");
 			assert(state?.frame);
 		},
 		{ timeout: 6000 },
 	);
 	assert.equal(pool.get("s", scope).key, key);
 	assert.equal(attempts.mock.callCount(), 3);
-	assert.equal(fill.mock.callCount(), 1);
 	assert.equal(connections.length, 2);
-	await assert.rejects(pages.run({ ...scope, agent: true }, { action: "kernel", execute: fill }), /paused/);
+	await assert.rejects(pages.run({ ...scope, agent: true }, { action: "read" }), /paused/);
 	await pages.run(scope, { action: "fill", selector: "#code", text: "123" });
 	assert.equal(await page.locator("#code").inputValue(), "123");
 	await pool.stop("s");

@@ -147,8 +147,6 @@ export default defineFacet((host) => {
 					if (!id || key !== active.key) throw invalid("args", "This browser is no longer active.");
 					const call = checkedCall(name, args);
 					const target = { id, vaults: saved.config.vaults, tasks: browsers.tasks(session, scope) };
-					const fill = call.name === "invoke_vault_operation" && call.args.operation.type === "1pw_fill";
-					if (fill) active.pendingFills++;
 					try {
 						let created = false;
 						const { result } = await active.pages.run(scope, {
@@ -168,8 +166,6 @@ export default defineFacet((host) => {
 						return { reply, approval };
 					} catch (error) {
 						kernelError(error);
-					} finally {
-						if (fill) active.pendingFills--;
 					}
 				},
 				start: async ({ conversation }, ctx) => {
