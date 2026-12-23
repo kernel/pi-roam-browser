@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { invalid, type PersonId, type Writable } from "@earendil-works/pi-roam/v1";
 import type { Kernel } from "@onkernel/sdk";
 import { type Browser, chromium } from "playwright";
-import type { ApprovalLinks } from "./contract.ts";
 import { type BrowserSession, Project, viewport } from "./engine.ts";
 import type { Scope } from "./protocol.ts";
 import type { Remote } from "./settings.ts";
+import { VaultApprovals } from "./vault.ts";
 
 export function createOptions(config: Remote): Kernel.BrowserCreateParams {
 	return {
@@ -19,6 +19,8 @@ export function createOptions(config: Remote): Kernel.BrowserCreateParams {
 
 export type LiveBrowsers = Record<string, { key: string; config: Remote; owner?: PersonId }>;
 
+type LiveState = Pick<Writable<LiveBrowsers>, "value" | "set">;
+
 type Active = {
 	project: string;
 	profile?: string;
@@ -26,8 +28,7 @@ type Active = {
 	pages: Project;
 	key: string;
 	browserId?: string;
-	pendingSpends: Set<string>;
-	approvals: Map<string, { id: string; links: ApprovalLinks }>;
+	approvals: VaultApprovals;
 	closing?: Promise<void>;
 };
 
@@ -44,8 +45,8 @@ export class KernelBrowsers {
 		return tasks;
 	}
 	private sessions = new Map<string, Active>();
-	private live: Pick<Writable<LiveBrowsers>, "value" | "set">;
-	constructor(live: KernelBrowsers["live"]) {
+	private live?: LiveState;
+	constructor(live: LiveState) {
 		this.live = live;
 	}
 
@@ -67,15 +68,14 @@ export class KernelBrowsers {
 		if (config.profile && [...this.sessions.values()].some((value) => value.profile === config.profile))
 			throw invalid(
 				"args",
-				"Another chat is using this saved profile. In that chat (check Archive), choose Browser → Close browser, then retry. Closing the tab does not release the profile. It expires after 30 minutes idle.",
+				"Another chat is using this saved profile. In that chat (check Archive), choose Browser → Close browser, then retry. Closing the tab does not release the profile. The browser closes after 30 minutes idle.",
 			);
 		const active: Active = {
 			project: scope.project,
 			profile: config.profile,
 			owner,
 			key: randomUUID(),
-			pendingSpends: new Set(),
-			approvals: new Map(),
+			approvals: new VaultApprovals(),
 			pages: new Project(
 				() =>
 					attach(
@@ -83,7 +83,7 @@ export class KernelBrowsers {
 						config,
 						(id) => {
 							active.browserId = id;
-							if (!active.closing)
+							if (this.live && !active.closing)
 								this.live.set({
 									...this.live.value,
 									[`${scope.project}:${session}`]: { key: active.key, config, ...(owner ? { owner } : {}) },
@@ -106,6 +106,7 @@ export class KernelBrowsers {
 	private forget(session: string, active: Active) {
 		if (this.sessions.get(session) !== active) return;
 		this.sessions.delete(session);
+		if (!this.live) return;
 		const next = { ...this.live.value };
 		delete next[`${active.project}:${session}`];
 		this.live.set(next);
@@ -115,6 +116,11 @@ export class KernelBrowsers {
 		if (!active) return;
 		active.closing ??= active.pages.close().finally(() => this.forget(session, active));
 		await active.closing;
+	}
+	shutdown() {
+		// The host has already released its writable state when it closes the plugin.
+		this.live = undefined;
+		return this.close();
 	}
 	async close(project?: string) {
 		if (!project) this.goals.clear();

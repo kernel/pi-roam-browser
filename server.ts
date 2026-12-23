@@ -37,24 +37,13 @@ import { approvalPage } from "./approval-page.ts";
 import { approvalPath, BROWSER_SWITCHES, Browser, BrowserToolsKind, KernelToolsKind } from "./contract.ts";
 import { BrowserEngine, localBrowser } from "./engine.ts";
 import { Installer } from "./installer.ts";
-import { checkedCall, execute, observeSpends, vaultReply } from "./kernel-api.ts";
+import { checkedCall, execute } from "./kernel-api.ts";
 import { kernelFlow } from "./kernel-auth.ts";
 import { KernelBrowsers, type LiveBrowsers } from "./kernel-browser.ts";
 import { KERNEL_SWITCHES } from "./kernel-tools.ts";
 import { messages } from "./messages.ts";
 import { browserPlugin } from "./plugin.ts";
 import type { Reply } from "./protocol.ts";
-
-const handoffs = new Set([
-	"authorize",
-	"restart_verification",
-	"prepare_checkout",
-	"collect",
-	"1pw_create_access_request",
-	"1pw_recover",
-	"add_payment_method",
-	"link_balance_setup",
-]);
 
 const switches = browserPlugin.thingValue(BrowserToolsKind, "switches", switchesValue(BROWSER_SWITCHES));
 const kernelSwitches = browserPlugin.thingValue(KernelToolsKind, "kernel-switches", switchesValue(KERNEL_SWITCHES));
@@ -109,7 +98,7 @@ export default defineFacet((host) => {
 			},
 			async (opened) => {
 				installer.stop();
-				await Promise.all([opened.close(), browsers.close()]);
+				await Promise.all([opened.close(), browsers.shutdown()]);
 			},
 		);
 	});
@@ -146,9 +135,7 @@ export default defineFacet((host) => {
 				approval: async ({ conversation, id }, ctx) => {
 					const scope = await browserScope(things, session, conversation, ctx);
 					if (!scope.install || !scope.main) return null;
-					const { approvals } = browsers.get(session, scope);
-					for (const grant of approvals.values()) if (grant.id === id) return grant.links;
-					return null;
+					return browsers.get(session, scope).approvals.get(id);
 				},
 				invoke: async ({ conversation, key, name, args }, ctx) => {
 					const scope = await browserScope(things, session, conversation, ctx);
@@ -172,24 +159,10 @@ export default defineFacet((host) => {
 							},
 						});
 						if (active.closing || current.value?.key !== key) throw invalid("args", "Browser closed.");
-						if (!name.includes("vault")) return { reply: JSON.stringify(result ?? null) };
-						const { reply, links } = vaultReply(result);
-						const pending = observeSpends(result, active.pendingSpends);
-						if (!("vault_id" in call.args && "key" in call.args) || name === "vault_item_events")
-							return { reply };
-						const item = JSON.stringify([call.args.vault_id, call.args.key]);
-						const previous = active.approvals.get(item);
-						const operation = call.name === "invoke_vault_operation" ? call.args.operation.type : undefined;
-						if (operation === "authorize" && pending) return { reply };
-						const requested = created || (operation && handoffs.has(operation));
-						if (!requested && operation && operation !== "1pw_access_request_status") return { reply };
-						if (previous && previous.links[0].url === links[0]?.url) return { reply };
-						let approval: string | undefined;
-						if (requested && links.length) {
-							approval = crypto.randomUUID();
-							active.approvals.set(item, { id: approval, links });
-						} else if (!active.approvals.delete(item)) return { reply };
-						notices.set({ ...notices.value, [session]: crypto.randomUUID() });
+						if (!("vault_id" in call.args) && name !== "list_vaults")
+							return { reply: JSON.stringify(result ?? null) };
+						const { reply, approval, changed } = active.approvals.update(call, result, created);
+						if (changed) notices.set({ ...notices.value, [session]: crypto.randomUUID() });
 						return { reply, approval };
 					} catch (error) {
 						kernelError(error);

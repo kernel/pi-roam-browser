@@ -80,4 +80,7 @@ test("one CDP connection shares tabs with the pane, protects the profile and clo
 	assert.equal(await page.locator("#test").inputValue(), "from pane");
 	await Promise.all([pool.stop("s"), pool.close()]);
 	assert.deepEqual(calls, ["POST /browsers", "DELETE /browsers/session"]);
+	await pool.open("other", scope, remote, client);
+	await pool.shutdown();
+	assert.deepEqual(calls.slice(2), ["POST /browsers", "DELETE /browsers/session"]);
 });

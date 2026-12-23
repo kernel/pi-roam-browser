@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { it } from "node:test";
+import { it, type TestContext } from "node:test";
 import { BACKGROUND_CONTEXT as context, SIGN_IN_STORAGE } from "@earendil-works/pi-roam/v1";
 import { CodingApp, Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
@@ -332,30 +332,19 @@ it("a first-message Kernel request opens setup instead of launching a local brow
 	assert.deepEqual(server.pageErrors, []);
 });
 
-it("connects without local Chromium, forwards keyboard input and hands off 1Password access in chat", async (t) => {
+const request = (type: string, key = "login") =>
+	callAnswer("codemode", {
+		code: `return await tools.rolandkakonyi__browser__kernel__invoke_vault_operation({vault_id:"test-id",key:"${key}",operation:{type:"${type}"}})`,
+	});
+
+async function kernelPage(t: TestContext, script: string[] = [], vault?: (path: string) => Response | undefined) {
 	const server = await testServer({ ...localServer, plugins: [await pluginRoot(t), TEST_MODEL_PROVIDER] }, context);
 	t.after(() => server.close(context));
 	const origin = `http://127.0.0.1:${server.port}`;
-	const request = (type: string, key = "login") =>
-		callAnswer("codemode", {
-			code: `return await tools.rolandkakonyi__browser__kernel__invoke_vault_operation({vault_id:"test-id",key:"${key}",operation:{type:"${type}"}})`,
-		});
 	const { token, path } = await session(server, "about:blank", [
 		callAnswer("codemode", { code: `return await tools.rolandkakonyi__browser__kernel__open({})` }),
 		"Select a vault to continue.",
-		callAnswer("codemode", {
-			code: `return await tools.rolandkakonyi__browser__kernel__list_vault_items({vault_id:"test-id"})`,
-		}),
-		request("authorize", "old"),
-		"Vault listed.",
-		request("authorize", "card"),
-		request("authorize", "card"),
-		"Review the payment in chat.",
-		request("1pw_create_access_request"),
-		request("1pw_access_request_status"),
-		"Please review the 1Password request in chat.",
-		request("1pw_access_request_status"),
-		"Request complete.",
+		...script,
 	]);
 	const profile = join(server.home, "cdp");
 	const chrome = await chromium.launchPersistentContext(profile, {
@@ -365,11 +354,8 @@ it("connects without local Chromium, forwards keyboard input and hands off 1Pass
 	});
 	t.after(() => chrome.close());
 	const [port, endpoint] = (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split(/\r?\n/);
-	const reference = "test_only-123";
-	const native = `onepassword://grant-brokered-access?access_request_reference=${reference}`;
-	let approved = false;
-
-	await using browser = await chromium.launch({ channel: "chromium" });
+	const browser = await chromium.launch({ channel: "chromium" });
+	t.after(() => browser.close());
 	const page = await browser.newPage({
 		viewport: { width: 1500, height: 900 },
 		storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: SIGN_IN_STORAGE, value: token }] }] },
@@ -396,28 +382,8 @@ it("connects without local Chromium, forwards keyboard input and hands off 1Pass
 			if (init.method === "DELETE") return new Response(null, { status: 204 });
 			if (url.pathname === "/browsers")
 				return Response.json({ session_id: "test", cdp_ws_url: `ws://127.0.0.1:${port}${endpoint}` });
-			const old = { id: "old-card", key: "old", action: { name: "spend_approval", url: "https://example.org/old" } };
-			if (url.pathname === "/vaults/test-id/items") return Response.json([old]);
-			if (url.pathname === "/vaults/test-id/items/old/operations") return Response.json(old);
-			if (url.pathname === "/vaults/test-id/items/card/operations")
-				return Response.json({
-					id: "new-card",
-					action: { name: "spend_approval", url: "https://example.org/new" },
-				});
-			if (url.pathname === "/vaults/test-id/items/login/operations")
-				return Response.json(
-					approved
-						? { type: "credential", state: { status: "ready" } }
-						: {
-								type: "credential",
-								action: {
-									name: "1password_access_approval",
-									url: native,
-									access_request_reference: reference,
-									instructions: "Request approval.",
-								},
-							},
-				);
+			const response = vault?.(url.pathname);
+			if (response) return response;
 			return Response.json([{ id: "test-id", name: `Test ${url.pathname.slice(1)}` }]);
 		}
 		return original(input, init);
@@ -435,6 +401,27 @@ it("connects without local Chromium, forwards keyboard input and hands off 1Pass
 	});
 	await page.goto(origin + path);
 	t.mock.method(chromium, "executablePath", () => `${server.home}/missing-chromium`);
+	t.after(() => {
+		assert.deepEqual(server.errors, []);
+		assert.deepEqual(server.pageErrors, []);
+	});
+	return { page, chrome, grants, origin };
+}
+
+async function openKernel(page: Page) {
+	await ask(page, "Open a Kernel browser with my vault", "Select a vault to continue.");
+	const connect = page.getByRole("button", { name: "Connect Kernel", exact: true });
+	await connect.or(page.getByRole("checkbox", { name: "Test vaults" })).waitFor();
+	if (await connect.isVisible()) await connect.click();
+	await page.getByRole("checkbox", { name: "Test vaults" }).check();
+	await page.getByLabel("Profile", { exact: true }).selectOption("test-id");
+	await page.getByRole("checkbox", { name: "Use as default for new sessions" }).check();
+	await page.getByRole("button", { name: "Save and open" }).click();
+	await page.getByRole("button", { name: "Close browser", exact: true }).waitFor();
+}
+
+it("connects without local Chromium and refreshes the credential on launch", async (t) => {
+	const { page, grants } = await kernelPage(t);
 	await page
 		.getByRole("button", { name: /Add a view/ })
 		.first()
@@ -446,13 +433,15 @@ it("connects without local Chromium, forwards keyboard input and hands off 1Pass
 	await page.getByRole("button", { name: "Cancel", exact: true }).click();
 	await page.getByRole("button", { name: "Use KERNEL ☁️" }).waitFor();
 	await page.getByRole("button", { name: "Close Browser", exact: true }).click();
-	await ask(page, "Open a Kernel browser with my vault", "Select a vault to continue.");
-	await page.getByRole("checkbox", { name: "Test vaults" }).check();
-	await page.getByLabel("Profile", { exact: true }).selectOption("test-id");
-	await page.getByRole("checkbox", { name: "Use as default for new sessions" }).check();
-	await page.getByRole("button", { name: "Save and open" }).click();
-	await page.getByRole("button", { name: "Close browser", exact: true }).waitFor();
+	await openKernel(page);
+	await page.getByRole("button", { name: "Close browser", exact: true }).click();
+	await page.getByRole("button", { name: "Open Kernel browser" }).waitFor();
+	assert.deepEqual(grants, ["authorization_code", "refresh_token"]);
+});
 
+it("forwards typing, text insertion and paste without editing the chat", async (t) => {
+	const { page, chrome, origin } = await kernelPage(t);
+	await openKernel(page);
 	const target = chrome.pages()[0];
 	await target.setContent('<input aria-label="Code" style="position:fixed;inset:0;width:100%;height:100%">');
 	await waitForFit(page);
@@ -472,7 +461,46 @@ it("connects without local Chromium, forwards keyboard input and hands off 1Pass
 	assert.equal((await message.innerText()).trim(), "");
 	await page.keyboard.press("Escape");
 	assert.equal(await page.getByLabel("Browser keyboard").evaluate((el) => el.matches(":focus")), false);
+});
 
+it("shows only new payment requests in chat, even when the first call polls an old spend", async (t) => {
+	const old = {
+		id: "old-card",
+		key: "old",
+		state: { status: "pending_authorization" },
+		action: { name: "spend_approval", url: "https://example.org/old" },
+	};
+	const card = {
+		id: "new-card",
+		state: { status: "pending_authorization" },
+		action: { name: "spend_approval", url: "https://example.org/new" },
+	};
+	let authorized = false;
+	const { page } = await kernelPage(
+		t,
+		[
+			request("authorize", "old"),
+			callAnswer("codemode", {
+				code: `return await tools.rolandkakonyi__browser__kernel__list_vault_items({vault_id:"test-id"})`,
+			}),
+			"Vault listed.",
+			request("authorize", "card"),
+			request("authorize", "card"),
+			"Review the payment in chat.",
+		],
+		(path) => {
+			if (path === "/vaults/test-id/items") return Response.json([old]);
+			if (path === "/vaults/test-id/items/old" || path === "/vaults/test-id/items/old/operations")
+				return Response.json(old);
+			if (path === "/vaults/test-id/items/card")
+				return Response.json(authorized ? card : { state: { status: "requested" } });
+			if (path === "/vaults/test-id/items/card/operations") {
+				authorized = true;
+				return Response.json(card);
+			}
+		},
+	);
+	await openKernel(page);
 	await ask(page, "List the vault", "Vault listed.");
 	assert.equal(await page.locator('a[href="https://example.org/old"]').count(), 0);
 	await ask(page, "Authorize", "Review the payment in chat.");
@@ -480,6 +508,41 @@ it("connects without local Chromium, forwards keyboard input and hands off 1Pass
 	await payment.waitFor();
 	assert.equal(await payment.getAttribute("href"), "https://example.org/new");
 	assert.equal(await page.locator('a[href="https://example.org/new"]').count(), 1);
+});
+
+it("hands off 1Password access once and dismisses the card after approval", async (t) => {
+	const reference = "test_only-123";
+	const native = `onepassword://grant-brokered-access?access_request_reference=${reference}`;
+	let approved = false;
+
+	const { page, origin } = await kernelPage(
+		t,
+		[
+			request("1pw_create_access_request"),
+			request("1pw_access_request_status"),
+			"Please review the 1Password request in chat.",
+			request("1pw_access_request_status"),
+			"Request complete.",
+		],
+		(path) => {
+			if (path === "/vaults/test-id/items/login/operations")
+				return Response.json(
+					approved
+						? { type: "credential", state: { status: "ready" } }
+						: {
+								type: "credential",
+								action: {
+									name: "1password_access_approval",
+									url: native,
+									access_request_reference: reference,
+									instructions: "Request approval.",
+								},
+							},
+				);
+		},
+	);
+	await openKernel(page);
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
 	await ask(page, "Request access", "Please review the 1Password request in chat.");
 
 	const card = page.getByRole("region", { name: "Conversation" }).getByRole("link", { name: /Review in 1Password/ });
@@ -499,9 +562,4 @@ it("connects without local Chromium, forwards keyboard input and hands off 1Pass
 	approved = true;
 	await ask(page, "Approved", "Request complete.");
 	await card.waitFor({ state: "hidden" });
-	await page.getByRole("button", { name: "Close browser", exact: true }).click();
-	await page.getByRole("button", { name: "Open Kernel browser" }).waitFor();
-	assert.deepEqual(grants, ["authorization_code", "refresh_token"]);
-	assert.deepEqual(server.errors, []);
-	assert.deepEqual(server.pageErrors, []);
 });

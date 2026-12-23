@@ -31,7 +31,6 @@ import {
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { chromium } from "playwright";
 import { Browser, BrowserToolsKind } from "../contract.ts";
-import { vaultReply } from "../kernel-api.ts";
 import type { Remote } from "../settings.ts";
 import { localServer, pluginRoot } from "./plugin-root.ts";
 
@@ -98,6 +97,7 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 				{ status: url.pathname.endsWith("/wallet") ? 201 : 200 },
 			);
 		}
+		if (url.pathname === "/vaults/shop/items/card") return Response.json({ state: { status: "requested" } });
 		if (url.pathname === "/vaults/shop/items/card/operations") {
 			assert.deepEqual(JSON.parse(String(init.body)), {
 				type: "authorize",
@@ -257,6 +257,7 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 		"POST /browsers/test/repl",
 		"POST /reports",
 		"PUT /vaults/shop/items/wallet",
+		"GET /vaults/shop/items/card",
 		"POST /vaults/shop/items/card/operations",
 		"PUT /vaults/shop/items/existing",
 		"GET /vaults/shop/items/login",
@@ -264,52 +265,6 @@ test("sign-in changes the main agent toolset live and pins calls to its browser"
 		"POST /vaults/shop/items/login/operations",
 		"DELETE /browsers/test",
 	]);
-});
-
-test("1Password approvals stay out of the browser pane and agent output, including on list and poll", () => {
-	const reference = "test_approval-123";
-	const action = {
-		name: "1password_access_approval",
-		url: `onepassword://grant-brokered-access?access_request_reference=${reference}`,
-		access_request_reference: reference,
-		instructions: "Poll for the decision.",
-	};
-	for (const value of [{ action }, [{ action }]]) {
-		const result = vaultReply(value);
-		assert.equal(result.links.length, Array.isArray(value) ? 0 : 1);
-		assert.doesNotMatch(result.reply, /test_approval|onepassword:|access_request_reference/);
-		assert.match(result.reply, /Poll for the decision/);
-	}
-});
-
-test("vault replies redact hosted actions without promoting unrelated items", () => {
-	const url = "https://example.org/private";
-	const action = { name: "spend_approval", url };
-	for (const value of [
-		[{ action }],
-		{ expanded: { payment_methods: [{ action }] } },
-		{ action: { name: "card_ingest", url } },
-		{ action_url: url },
-	]) {
-		const { links, reply } = vaultReply(value);
-		assert.deepEqual(links, []);
-		assert.doesNotMatch(reply, /private/);
-	}
-	for (const value of [
-		{ action },
-		{ action: { name: "collect", url } },
-		{ type: "link_balance_setup", url },
-		{ state: { preparation: { status: "awaiting_approval", approval_url: url } } },
-		{
-			type: "add_payment_method",
-			payment_method: { action: { name: "card_enrollment", url, capture_token: "private" } },
-		},
-	]) {
-		const { links, reply } = vaultReply(value);
-		assert.equal(links.length, 1);
-		assert.equal(links[0].url, url);
-		assert.doesNotMatch(reply, /private/);
-	}
 });
 
 test("personal defaults apply only to new solo sessions without an override", async (t) => {
