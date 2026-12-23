@@ -283,16 +283,29 @@ export class Project {
 		});
 	}
 
+	private bind(group: Group, session: BrowserSession) {
+		const { context } = session;
+		context.setDefaultTimeout(10_000);
+		context.setDefaultNavigationTimeout(30_000);
+		if (session.remote) {
+			for (const page of context.pages()) this.track(group, page);
+			context.on("page", (page) => this.track(group, page));
+		} else this.blank = context.pages()[0];
+	}
+
+	async reconnect(conversation: string, context: BrowserContext) {
+		const session = await this.session;
+		const group = this.groups.get(conversation);
+		if (!session?.remote || !group) return;
+		session.context = context;
+		this.bind(group, session);
+		await this.followVisibleTab(conversation);
+	}
+
 	private async create(group: Group, additional = false) {
 		this.session ??= this.launch()
 			.then((session) => {
-				const { context } = session;
-				context.setDefaultTimeout(10_000);
-				context.setDefaultNavigationTimeout(30_000);
-				if (session.remote) {
-					for (const page of context.pages()) this.track(group, page);
-					context.on("page", (page) => this.track(group, page));
-				} else this.blank = context.pages()[0];
+				this.bind(group, session);
 				return session;
 			})
 			.catch((error) => {

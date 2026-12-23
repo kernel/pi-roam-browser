@@ -147,6 +147,8 @@ export default defineFacet((host) => {
 					if (!id || key !== active.key) throw invalid("args", "This browser is no longer active.");
 					const call = checkedCall(name, args);
 					const target = { id, vaults: saved.config.vaults, tasks: browsers.tasks(session, scope) };
+					const fill = call.name === "invoke_vault_operation" && call.args.operation.type === "1pw_fill";
+					if (fill) active.pendingFills++;
 					try {
 						let created = false;
 						const { result } = await active.pages.run(scope, {
@@ -166,6 +168,8 @@ export default defineFacet((host) => {
 						return { reply, approval };
 					} catch (error) {
 						kernelError(error);
+					} finally {
+						if (fill) active.pendingFills--;
 					}
 				},
 				start: async ({ conversation }, ctx) => {
@@ -222,6 +226,8 @@ export default defineFacet((host) => {
 							throw invalid("args", "Unavailable in a Kernel browser.");
 						const active = browsers.get(session, scope);
 						if (active.key !== key) throw invalid("args", "This browser is no longer active.");
+						if (active.reconnecting && command.action !== "pause" && command.action !== "resume")
+							throw invalid("args", "Reconnecting to the Kernel browser…");
 						try {
 							const reply = await active.pages.run(scope, command);
 							if (active.closing || current.value?.key !== key) throw invalid("args", "Browser closed.");

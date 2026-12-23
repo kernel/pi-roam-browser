@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { invalid, type PersonId, type Writable } from "@earendil-works/pi-roam/v1";
-import type { Kernel } from "@onkernel/sdk";
+import { APIError, type Kernel } from "@onkernel/sdk";
 import { type Browser, chromium } from "playwright";
 import { type BrowserSession, Project, viewport } from "./engine.ts";
 import type { Scope } from "./protocol.ts";
@@ -27,6 +28,8 @@ type Active = {
 	pages: Project;
 	key: string;
 	browserId?: string;
+	reconnecting?: boolean;
+	pendingFills: number;
 	approvals: VaultApprovals;
 	closing?: Promise<void>;
 };
@@ -69,21 +72,9 @@ export class KernelBrowsers {
 			owner,
 			key: randomUUID(),
 			approvals: new VaultApprovals(),
+			pendingFills: 0,
 			pages: new Project(
-				() =>
-					attach(
-						api,
-						config,
-						(id) => {
-							active.browserId = id;
-							if (this.live && !active.closing)
-								this.live.set({
-									...this.live.value,
-									[`${scope.project}:${session}`]: { key: active.key, config, ...(owner ? { owner } : {}) },
-								});
-						},
-						() => void this.stop(session).catch(() => {}),
-					),
+				() => this.attach(session, scope, active, api, config),
 				undefined,
 				() => this.stop(session),
 			),
@@ -121,34 +112,90 @@ export class KernelBrowsers {
 			[...this.sessions].filter(([, a]) => !project || a.project === project).map(([id]) => this.stop(id)),
 		);
 	}
+
+	private async attach(
+		session: string,
+		scope: Scope,
+		active: Active,
+		api: Kernel,
+		config: Remote,
+	): Promise<BrowserSession> {
+		const { session_id, cdp_ws_url } = await api.browsers.create(createOptions(config));
+		const controller = new AbortController();
+		const { signal } = controller;
+		let browser: Browser | undefined;
+		let gone = false;
+		const close = async () => {
+			controller.abort();
+			try {
+				await browser?.close();
+			} finally {
+				if (!gone) await api.browsers.deleteByID(session_id);
+			}
+		};
+
+		// Exclusive vault fills revoke customer CDP connections, not the browser session.
+		// Retry only the attachment; never replay an operation or launch a replacement.
+		const reconnect = async () => {
+			if (signal.aborted) return;
+			active.reconnecting = true;
+			for (let wait = 250; !signal.aborted; wait = Math.min(5000, wait * 2)) {
+				try {
+					await delay(active.pendingFills ? 250 : wait, undefined, { signal });
+					if (active.pendingFills) continue;
+					const next = await reattach(api, session_id, signal);
+					if (signal.aborted) {
+						await next?.close();
+						return;
+					}
+					if (!next) {
+						gone = true;
+						await this.stop(session);
+						return;
+					}
+					browser = next;
+					await active.pages.reconnect(scope.conversation, next.contexts()[0]);
+					if (!next.isConnected()) continue;
+					next.once("disconnected", reconnect);
+					active.reconnecting = false;
+					return;
+				} catch {
+					if (signal.aborted) return;
+					if (browser?.isConnected()) await browser.close().catch(() => {});
+				}
+			}
+		};
+		try {
+			browser = await chromium.connectOverCDP(cdp_ws_url, { timeout: 20_000 });
+			const context = browser.contexts()[0];
+			const page = context.pages()[0] ?? (await context.newPage());
+			await page.setViewportSize(viewport);
+			browser.once("disconnected", reconnect);
+			active.browserId = session_id;
+			if (this.live && !active.closing)
+				this.live.set({
+					...this.live.value,
+					[`${scope.project}:${session}`]: {
+						key: active.key,
+						config,
+						...(active.owner ? { owner: active.owner } : {}),
+					},
+				});
+			return { context, remote: true, close };
+		} catch (error) {
+			await close();
+			throw error;
+		}
+	}
 }
 
-async function attach(
-	api: Kernel,
-	config: Remote,
-	ready: (id: string) => void,
-	disconnected: () => void,
-): Promise<BrowserSession> {
-	const { session_id, cdp_ws_url } = await api.browsers.create(createOptions(config));
-	let browser: Browser | undefined;
-	const close = async () => {
-		browser?.off("disconnected", disconnected);
-		try {
-			await browser?.close();
-		} finally {
-			await api.browsers.deleteByID(session_id);
-		}
-	};
-	try {
-		browser = await chromium.connectOverCDP(cdp_ws_url, { timeout: 20_000 });
-		const context = browser.contexts()[0];
-		const page = context.pages()[0] ?? (await context.newPage());
-		await page.setViewportSize(viewport);
-		browser.once("disconnected", disconnected);
-		ready(session_id);
-		return { context, remote: true, close };
-	} catch (error) {
-		await close();
+async function reattach(api: Kernel, id: string, signal: AbortSignal) {
+	const info = await api.browsers.retrieve(id, {}, { signal, timeout: 5000 }).catch((error) => {
+		if (error instanceof APIError && error.status === 404) return null;
 		throw error;
-	}
+	});
+	signal.throwIfAborted();
+	// The lookup accepts names too. Never follow one to a different session.
+	if (info?.session_id !== id || info.deleted_at) return null;
+	return chromium.connectOverCDP(info.cdp_ws_url, { timeout: 10_000 });
 }

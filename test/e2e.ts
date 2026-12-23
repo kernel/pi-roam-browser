@@ -19,7 +19,7 @@ import {
 	testModelProvider,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
-import { chromium, type Page } from "playwright";
+import { type Browser, chromium, type Page } from "playwright";
 import { approvalPath } from "../contract.ts";
 import { localServer, pluginRoot } from "./plugin-root.ts";
 
@@ -337,7 +337,11 @@ const request = (type: string, key = "login") =>
 		code: `return await tools.rolandkakonyi__browser__kernel__invoke_vault_operation({vault_id:"test-id",key:"${key}",operation:{type:"${type}"}})`,
 	});
 
-async function kernelPage(t: TestContext, script: string[] = [], vault?: (path: string) => Response | undefined) {
+async function kernelPage(
+	t: TestContext,
+	script: string[] = [],
+	vault?: (path: string) => Response | undefined | Promise<Response | undefined>,
+) {
 	const server = await testServer({ ...localServer, plugins: [await pluginRoot(t), TEST_MODEL_PROVIDER] }, context);
 	t.after(() => server.close(context));
 	const origin = `http://127.0.0.1:${server.port}`;
@@ -380,9 +384,9 @@ async function kernelPage(t: TestContext, script: string[] = [], vault?: (path: 
 		if (url.hostname === "api.onkernel.com") {
 			assert.equal(new Headers(init.headers).get("authorization"), "Bearer test-2");
 			if (init.method === "DELETE") return new Response(null, { status: 204 });
-			if (url.pathname === "/browsers")
+			if (url.pathname === "/browsers" || url.pathname === "/browsers/test")
 				return Response.json({ session_id: "test", cdp_ws_url: `ws://127.0.0.1:${port}${endpoint}` });
-			const response = vault?.(url.pathname);
+			const response = await vault?.(url.pathname);
 			if (response) return response;
 			return Response.json([{ id: "test-id", name: `Test ${url.pathname.slice(1)}` }]);
 		}
@@ -562,4 +566,41 @@ it("hands off 1Password access once and dismisses the card after approval", asyn
 	approved = true;
 	await ask(page, "Approved", "Request complete.");
 	await card.waitFor({ state: "hidden" });
+});
+
+it("keeps the browser open through a 1Password fill and restores control without resubmitting", async (t) => {
+	const connect = chromium.connectOverCDP.bind(chromium);
+	const clients: Browser[] = [];
+	t.mock.method(chromium, "connectOverCDP", async (url: string) => {
+		const client = await connect(url);
+		clients.push(client);
+		return client;
+	});
+	const release = Promise.withResolvers<void>();
+	let fills = 0;
+	const { page, chrome } = await kernelPage(t, [request("1pw_fill"), "Submitted."], async (path) => {
+		if (path !== "/vaults/test-id/items/login/operations") return;
+		fills++;
+		await clients[0].close();
+		await release.promise;
+		return Response.json({ type: "1pw_fill", status: "fill_submitted" });
+	});
+	await openKernel(page);
+	await waitForFit(page);
+	const response = ask(page, "Fill the login", "Submitted.");
+	try {
+		await page.getByText(/Reconnecting to the Kernel browser/).waitFor();
+		assert.equal(clients.length, 1);
+		await chrome.pages()[0].setContent('<input style="position:fixed;inset:0;width:100%;height:100%">');
+	} finally {
+		release.resolve();
+	}
+	await response;
+	await page.getByRole("application", { name: "Interactive browser" }).click();
+	await page.keyboard.type("ok");
+	await chrome
+		.pages()[0]
+		.waitForFunction(() => document.querySelector("input")?.value === "ok", undefined, { timeout: 5000 });
+	assert.equal(fills, 1);
+	assert.equal(clients.length, 2);
 });

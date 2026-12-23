@@ -34,6 +34,8 @@ To set it up manually:
 
 Kernel runs a headful browser with automatic challenge handling. `localhost` is inside that browser's environment, not the Pi server. The pane streams the same page the agent operates. Local file transfer is unavailable. Use **Close browser** to release the session and save its profile; the pane alone does not keep it alive after 30 minutes of inactivity. Multiple chats can use the same profile, proxy and vaults at once. Each chat runs its own browser with separate tabs. Each browser saves on close, so one chat’s changes can overwrite another’s. **Disconnect** closes all Kernel browsers on this Pi and forgets the OAuth credential. It does not switch projects back to local browsing.
 
+During a 1Password fill, Kernel temporarily disconnects the Browser pane. Pi reconnects to the same session automatically. Wait for the page to return before interacting; reconnecting does not repeat the fill.
+
 **Personal defaults are not shared.** Giving another person, group or agent outside the session access stops the personal browser. Configure shared access separately.
 
 **Share only with trusted participants.** Anyone with access to this Pi Roam session may access the browser's signed-in sites and use credentials from the selected vaults and profile. Selected vaults allow item changes, deletion, wallet and payment operations, subject to the permissions you grant. Use a dedicated vault. When Pi requests approval or credential collection, the owner opens the link in chat. Reading the vault does not post pending requests. Pausing prevents new agent calls and withholds pending results, but does not stop code already running in the browser.
