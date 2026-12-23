@@ -70,7 +70,7 @@ test("one CDP connection shares tabs with the pane, protects the profile and clo
 	const pool = sessions();
 	t.after(() => pool.close());
 	await Promise.all([pool.open("s", scope, remote, client), pool.open("s", scope, remote, client)]);
-	await assert.rejects(pool.open("other", scope, remote, client), /another session/);
+	await assert.rejects(pool.open("other", scope, remote, client), /Another chat.*Archive.*Close browser/);
 	const active = pool.get("s", scope);
 	const first = await active.pages.run(scope, { action: "state" });
 	assert.equal(first.state?.tabs.length, 1);

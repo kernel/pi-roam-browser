@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
 	arr,
 	BACKGROUND_CONTEXT,
@@ -26,7 +27,7 @@ import type { Kernel } from "@onkernel/sdk";
 import { BrowserToolsKind } from "./contract.ts";
 import { type Credential, credentialStore, kernelClient, register } from "./kernel-auth.ts";
 import { browserPlugin } from "./plugin.ts";
-import { Config, type Configure, type Settings } from "./settings.ts";
+import { Config, type Configure, Remote, type Settings } from "./settings.ts";
 
 const Connection = obj({ token: str(), thing: str<ThingId>(), org: str(), projects: arr(str()), scopes: arr(str()) });
 const Saved = obj({
@@ -34,34 +35,49 @@ const Saved = obj({
 	config: Config,
 	authorized: bool(),
 	owner: opt(PersonId),
-	defaultAfter: opt(EpochMs),
 });
+const PersonalDefault = obj({ owner: PersonId, after: EpochMs, config: opt(Remote) });
 const PreferencesSchema = obj({
 	clients: arr(obj({ redirect: str(), id: str() })),
 	connection: opt(Connection),
 	projects: arr(Saved),
+	defaults: arr(PersonalDefault),
 });
 export const Preferences = browserPlugin.document("kernel", {
-	version: 2,
+	version: 3,
 	persist: true,
 	checkpointWhen: () => true,
 	schema: PreferencesSchema,
-	initial: () => ({ clients: [], projects: [] }),
-	// Existing rows are explicit project grants. None becomes a personal default on upgrade.
-	migrate: (old) => old as Static<typeof PreferencesSchema>,
+	initial: () => ({ clients: [], projects: [], defaults: [] }),
+	migrate: (old) => {
+		// v1 had only project grants. v2 marked one of them as the personal default.
+		const previous = old as Omit<PreferencesData, "defaults" | "projects"> & {
+			projects: (Static<typeof Saved> & { defaultAfter?: EpochMs })[];
+		};
+		const defaults: PreferencesData["defaults"] = [];
+		const projects = previous.projects.map(({ defaultAfter, ...row }) => {
+			if (row.owner && defaultAfter !== undefined && row.config.kind === "kernel" && row.authorized)
+				defaults.push({ owner: row.owner, after: defaultAfter, config: row.config });
+			return row;
+		});
+		return { ...previous, projects, defaults };
+	},
 });
 
+type PreferencesData = Static<typeof PreferencesSchema>;
 type Audience = { owner: PersonId | null; madeAt: EpochMs | null };
-type Selection = Static<typeof Saved>;
-export function selection(
-	rows: readonly Selection[],
-	project: string,
-	{ owner, madeAt }: Audience,
-): Selection | undefined {
-	const direct = rows.find((row) => row.project === project);
+export function selection(prefs: PreferencesData, project: string, { owner, madeAt }: Audience) {
+	const direct = prefs.projects.find((row) => row.project === project);
 	if (direct) return !direct.owner || direct.owner === owner ? direct : undefined;
 	if (!owner || !madeAt) return undefined;
-	return rows.find((row) => row.owner === owner && row.defaultAfter !== undefined && madeAt > row.defaultAfter);
+	// Look up the default at creation, not at first open: a chat may have been inactive through several edits.
+	const config = prefs.defaults.findLast((row) => row.owner === owner && madeAt > row.after)?.config;
+	return config && { owner, config, authorized: true };
+}
+
+function isDefault(prefs: PreferencesData, owner: PersonId, config?: Config) {
+	const latest = prefs.defaults.at(-1);
+	return config?.kind === "kernel" && latest?.owner === owner && isDeepStrictEqual(config, latest.config);
 }
 
 async function options(items: AsyncIterable<{ id?: string; name?: string | null }>) {
@@ -128,8 +144,8 @@ export function account(
 		} else if (command.action === "disconnect" && current) {
 			await prefs.change((draft) => {
 				delete draft.connection;
+				draft.defaults = [];
 				for (const row of draft.projects) {
-					delete row.defaultAfter;
 					if (row.config.kind === "local") continue;
 					row.authorized = false;
 					row.config = { kind: "kernel", vaults: [], proxy: { mode: "auto" } };
@@ -143,14 +159,13 @@ export function account(
 			const setDefault = next.kind === "kernel" && command.useAsDefault === true;
 			if (setDefault && !audience.owner) throw invalid("args", "Only personal sessions can set browser defaults.");
 			await prefs.change((draft) => {
-				const old = selection(draft.projects, project, audience);
+				const old = selection(draft, project, audience);
 				const owner = setDefault ? audience.owner : old?.owner;
-				const after = old?.defaultAfter;
-				if (
-					setDefault ||
-					(next.kind === "kernel" && old?.defaultAfter !== undefined && command.useAsDefault === false)
-				) {
-					for (const row of draft.projects) delete row.defaultAfter;
+				if (audience.owner && next.kind === "kernel") {
+					if (setDefault && !isDefault(draft, audience.owner, next))
+						draft.defaults.push({ owner: audience.owner, after: epochNow(), config: next });
+					else if (command.useAsDefault === false && isDefault(draft, audience.owner, old?.config))
+						draft.defaults.push({ owner: audience.owner, after: epochNow() });
 				}
 				draft.projects = draft.projects.filter((row) => row.project !== project);
 				draft.projects.push({
@@ -158,7 +173,6 @@ export function account(
 					config: next,
 					authorized: next.kind === "kernel",
 					...(owner && next.kind === "kernel" ? { owner } : {}),
-					...(setDefault ? { defaultAfter: after ?? epochNow() } : {}),
 				});
 			}, ctx);
 		} else if (command.action === "create") {
@@ -177,8 +191,8 @@ export function account(
 		}
 		const connection = prefs.value.connection;
 		if (connection) result.account = `${connection.org} · ${connection.projects.join(", ") || "Default project"}`;
-		const saved = selection(prefs.value.projects, project, audience);
-		if (audience.owner) result.useAsDefault = saved?.defaultAfter !== undefined;
+		const saved = selection(prefs.value, project, audience);
+		if (audience.owner) result.useAsDefault = isDefault(prefs.value, audience.owner, saved?.config);
 		return { ...result, config: saved?.config ?? { kind: "local" } };
 	}
 	return { client, registration, configure, prefs };

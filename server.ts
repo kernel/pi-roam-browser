@@ -137,7 +137,7 @@ export default defineFacet((host) => {
 				// A running browser keeps its launch bindings, even if another chat edits the default.
 				const opened = active[`${project}:${session}`];
 				if (opened && (!opened.owner || opened.owner === who.owner)) return { ...opened, authorized: true };
-				const selected = selection(prefs.projects, project, who);
+				const selected = selection(prefs, project, who);
 				return selected ? { ...selected, key: "kernel" } : null;
 			});
 			return {

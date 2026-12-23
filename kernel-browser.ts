@@ -65,7 +65,10 @@ export class KernelBrowsers {
 		const existing = this.sessions.get(session);
 		if (existing) return this.get(session, scope).pages.run(scope, { action: "tabs" });
 		if (config.profile && [...this.sessions.values()].some((value) => value.profile === config.profile))
-			throw invalid("args", "This profile is open in another session. Close that browser first.");
+			throw invalid(
+				"args",
+				"Another chat is using this saved profile. In that chat (check Archive), choose Browser → Close browser, then retry. Closing the tab does not release the profile. It expires after 30 minutes idle.",
+			);
 		const active: Active = {
 			project: scope.project,
 			profile: config.profile,

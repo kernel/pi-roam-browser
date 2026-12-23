@@ -365,6 +365,18 @@ test("personal defaults apply only to new solo sessions without an override", as
 			assert.equal((await save(true))?.useAsDefault, true);
 			assert.deepEqual((await existing.read())?.config, { kind: "local" });
 			assert.deepEqual((await (await chat(project.workspace)).read())?.config, { kind: "local" });
+			const inactive = await chat();
+			const edited = { ...config, profile: "new-profile", vaults: ["third"] };
+			await browser.configure(
+				{ conversation, command: { action: "save", config: edited, useAsDefault: true } },
+				ctx,
+			);
+			assert.deepEqual((await inactive.read())?.config, config);
+			assert.equal((await inactive.read())?.useAsDefault, false);
+			const later = await chat();
+			assert.deepEqual((await later.read())?.config, edited);
+			await save(true);
+			assert.deepEqual((await later.read())?.config, edited);
 			const solo = await chat();
 			assert.deepEqual((await solo.read())?.config, config);
 			assert.equal((await solo.read())?.useAsDefault, true);
@@ -390,9 +402,13 @@ test("personal defaults apply only to new solo sessions without an override", as
 			assert.deepEqual(shared?.config, { kind: "kernel", vaults: [], proxy: { mode: "direct" } });
 			assert.deepEqual((await (await chat()).read())?.config, config);
 			await save(false);
-			assert.deepEqual((await (await chat()).read())?.config, { kind: "local" });
+			const optedOut = await chat();
+			assert.deepEqual((await optedOut.read())?.config, { kind: "local" });
+			assert.deepEqual((await inactive.read())?.config, config);
 			await save(true);
+			assert.deepEqual((await optedOut.read())?.config, { kind: "local" });
 			await browser.configure({ conversation, command: { action: "disconnect" } }, ctx);
+			assert.deepEqual((await inactive.read())?.config, { kind: "local" });
 			assert.deepEqual((await (await chat()).read())?.config, { kind: "local" });
 		},
 		context,
